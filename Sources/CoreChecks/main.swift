@@ -655,19 +655,27 @@ do {
 
 print("SpeedRamp — auto-start acceleration")
 do {  // plain scope — these checks don't throw
-    let ramp = SpeedRamp(fromWPM: 300, toWPM: 400, duration: 2.0)
+    expectEqual(SpeedRamp.gentleStartWPM, 300, "gentle start opens at the calm floor")
+    expectClose(SpeedRamp.gentleStartDuration, 1.15, "gentle start lasts about one second")
+
+    let ramp = SpeedRamp(fromWPM: 300, toWPM: 400,
+                         duration: SpeedRamp.gentleStartDuration)
     expect(ramp.isClimbing, "a 300→400 ramp has speed to climb")
     expectEqual(ramp.easedFraction(at: 0), 0.0, "starts at zero progress")
-    expectEqual(ramp.easedFraction(at: 2.0), 1.0, "reaches full progress at duration")
+    expectEqual(ramp.easedFraction(at: 1.15), 1.0, "reaches full progress at duration")
     expectEqual(ramp.easedFraction(at: -1), 0.0, "clamps before the start")
     expectEqual(ramp.easedFraction(at: 99), 1.0, "clamps after the end")
-    expectEqual(ramp.easedFraction(at: 1.0), 0.5, "smoothstep midpoint is half progress")
+    expectEqual(ramp.easedFraction(at: 0.575), 0.5, "smoothstep midpoint is half progress")
 
     // Opens at the floor, lands exactly on target.
     expectEqual(ramp.band(at: 0).wpm, 300, "opens at the slow floor")
-    expectEqual(ramp.band(at: 2.0).wpm, 400, "lands exactly on the target band")
+    expectEqual(ramp.band(at: 1.15).wpm, 400, "lands exactly on the target band")
+    expectEqual(ramp.band(at: 0.26).wpm, 325, "default warm-up reaches 325 near 0.25 seconds")
+    expectEqual(ramp.band(at: 0.48).wpm, 350, "default warm-up reaches 350 near 0.48 seconds")
+    expectEqual(ramp.band(at: 0.68).wpm, 375, "default warm-up reaches 375 near 0.68 seconds")
+    expectEqual(ramp.band(at: 0.90).wpm, 400, "default warm-up reaches cruise near 0.90 seconds")
     // Snapped samples never overshoot the target and never dip below the floor.
-    let samples = stride(from: 0.0, through: 2.0, by: 0.1).map { ramp.band(at: $0).wpm }
+    let samples = stride(from: 0.0, through: 1.15, by: 0.05).map { ramp.band(at: $0).wpm }
     expect(samples.allSatisfy { $0 >= 300 && $0 <= 400 }, "every ramp band stays within [floor, target]")
     // Monotonic non-decreasing: eased acceleration never steps backward.
     expect(zip(samples, samples.dropFirst()).allSatisfy { $0 <= $1 }, "ramp bands climb monotonically")

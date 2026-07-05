@@ -11,6 +11,11 @@ import Foundation
 ///
 /// Pure and UI-free so `CoreChecks` can exercise the curve without a simulator.
 public struct SpeedRamp: Equatable, Sendable {
+    /// Product policy for a fresh hands-free read: open at the calm floor and
+    /// settle onto the configured cruising speed in about one second.
+    public static let gentleStartWPM = SpeedBand.minWPM
+    public static let gentleStartDuration = 1.15
+
     public let fromWPM: Int
     public let toWPM: Int
     public let duration: Double

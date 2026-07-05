@@ -23,9 +23,10 @@ public struct SpeedBand: Equatable, Sendable {
         stride(from: minWPM, through: maxWPM, by: step).map(SpeedBand.init(wpm:))
 
     /// The default *cruising* speed used when nothing else is configured — the
-    /// fallback for the user's "default cruising speed" preference and the band a
-    /// cold start opens at. Sits squarely in the "Cruise" band so a first run opens
-    /// calm and inviting, never at a scary Blast. Every explicit "read this now"
+    /// fallback for the user's "default cruising speed" preference and the band
+    /// shown while a fresh read is parked. Sits squarely in the "Cruise" band so
+    /// the destination is calm and inviting, never a scary Blast. Every explicit
+    /// "read this now"
     /// import now ramps toward the *configured* default cruising speed (this when
     /// unset), so there's no separate hardcoded import speed — 400 is just today's
     /// default, not a law of physics.

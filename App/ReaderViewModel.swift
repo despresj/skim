@@ -111,7 +111,8 @@ final class ReaderViewModel {
 
     /// The configured default cruising speed resolved to a real, in-range detent —
     /// the single source of truth every auto-start ramp accelerates toward, and the
-    /// band a fresh manual read opens at. Clamps a stored preference that's somehow
+    /// band a parked fresh manual read displays before playback. Clamps a stored
+    /// preference that's somehow
     /// out of range back onto the speed grid (see `SpeedBand.nearest`), so no call
     /// site has to. Not a hardcoded constant: changing the Settings speed moves the
     /// ramp target everywhere at once.
@@ -158,6 +159,12 @@ final class ReaderViewModel {
 
     /// How long the between-paragraphs beat holds the canvas clear.
     private static let paragraphBreathSeconds = 0.2
+
+    /// True only while a read is armed for its first hands-free start. This is
+    /// explicit session state rather than an `index == 0` inference: an unfinished
+    /// resume can be saved at token zero, and a pause on the first token is still a
+    /// resume, not another cold start.
+    private var gentleStartEligible = false
 
     /// A running auto-start speed ramp (gentle acceleration up to cruising speed).
     /// Lives independently of the playback loop, which simply reads the live `band`
@@ -469,18 +476,16 @@ final class ReaderViewModel {
 
     /// The deep-link "just start reading" path: load text and hand straight off to
     /// hands-free cruise — no `.ready` pause, no thumb start. Text arriving from a
-    /// Shortcut, the Share Sheet, or the Action Button opens at the *configured
-    /// default cruising speed* (not the 300-wpm floor, and not a fixed import speed).
-    /// Reuses `load` + `startReadingWithRamp` so the start logic isn't duplicated, and
+    /// Shortcut, the Share Sheet, or the Action Button opens at the 300-WPM floor
+    /// and gently reaches the configured default cruising speed. Reuses `load` +
+    /// `startFreshCruise` so the start policy isn't duplicated, and
     /// leaves normal manual paste/input (which routes through `load` alone, arming
     /// `.ready`) untouched. Empty text never reaches here — the parser rejects it —
     /// but we guard so a non-`.ready` load is a quiet no-op.
     private func loadAndCruise(_ text: String, source: ReadSource, sourcePath: String? = nil) {
         load(text, source: source, sourcePath: sourcePath)
         guard state == .ready else { return }
-        // Open straight at the user's default cruising speed (banked onto the record),
-        // so the read — and the gauge — start where they should, not at the floor.
-        startReadingWithRamp(targetWpm: defaultCruisingWpm)
+        startFreshCruise()
     }
 
     /// Route an inbound *file* URL — a `.txt` opened into Skim from a Shortcut,
@@ -557,18 +562,18 @@ final class ReaderViewModel {
         tokens = Tokenizer.tokenize(text)
         currentIndex = 0
         state = tokens.isEmpty ? .idle : .ready
+        gentleStartEligible = !tokens.isEmpty
         hasPendingClipboard = false
         pendingResume = nil
         canReturnToReads = false
-        // A fresh manual read opens at the user's default cruising speed; imports
-        // set their own band via `loadAndCruise` after this returns.
+        // A parked manual read shows the user's chosen cruising band. Once a fresh
+        // hands-free start begins, `startFreshCruise` installs the opening floor.
         if source == .manual { band = defaultCruisingBand }
         recordLoadedRead(text, source: source, sourcePath: sourcePath)
-        // Honor the "start in cruise" preference for manual loads — open hands-free
-        // at the default cruising speed (same entry path as imports). An empty load
-        // stays idle.
+        // Honor the "start in cruise" preference for manual loads with the same
+        // gentle start as imports. An empty load stays idle.
         if source == .manual, startInCruise, state == .ready {
-            startReadingWithRamp(targetWpm: defaultCruisingWpm)
+            startFreshCruise()
         }
     }
 
@@ -606,13 +611,15 @@ final class ReaderViewModel {
         cancelPlayback()
         currentIndex = 0
         state = tokens.isEmpty ? .idle : .ready
+        gentleStartEligible = !tokens.isEmpty
     }
 
     /// "Read Again" from the end-of-read review: jump back to the top and start
     /// streaming hands-free — explicit imported text earns an immediate On start.
-    /// Like the imports, it opens at the user's default cruising speed. The reading
-    /// hand and UI style are untouched. Re-entrant: each tap cancels any running
-    /// loop/ramp first, so repeated taps can't stack playback tasks. A no-op with
+    /// Like the imports, it warms from the floor to the user's default cruising
+    /// speed. The reading hand and UI style are untouched. Re-entrant: each tap
+    /// cancels any running loop/ramp first, so repeated taps can't stack playback
+    /// tasks. A no-op with
     /// nothing loaded.
     func readAgain() {
         guard hasText else { return }
@@ -620,8 +627,9 @@ final class ReaderViewModel {
         isScrubbing = false
         currentIndex = 0
         state = .ready
+        gentleStartEligible = true
         reactivateRead()
-        startReadingWithRamp(targetWpm: defaultCruisingWpm)
+        startFreshCruise()
     }
 
     /// Flip a finished read back to `active` at the top, so a "Read Again" leaves it
@@ -836,44 +844,44 @@ final class ReaderViewModel {
 
     // MARK: Auto-start ramp (gentle acceleration)
 
-    /// Shared auto-start for every explicit "read this now" path: arm the already
-    /// loaded text in hands-free On mode at the configured cruising speed.
-    ///
-    /// By default a read *opens at `targetWpm`* (the user's default cruising speed) —
-    /// no slow ramp from the floor — so every entry point (clipboard cruise, deep
-    /// link, file import, "Read Again") starts at the speed the gauge should show,
-    /// not at the 300-wpm minimum. A gentle slow-start is still available by passing
-    /// an explicit `fromWpm` below the target, in which case the band begins there
-    /// and smoothly accelerates to `targetWpm` over `duration` seconds.
+    /// The one fresh-start policy. Imports, Start in Cruise, a fresh double-tap,
+    /// Read Again, and completed-item replay all enter through this helper so the
+    /// opening floor and duration cannot drift between call sites.
+    private func startFreshCruise() {
+        guard state == .ready else { return }
+        startReadingWithRamp(targetWpm: defaultCruisingWpm,
+                             fromWpm: SpeedRamp.gentleStartWPM,
+                             duration: SpeedRamp.gentleStartDuration)
+    }
+
+    /// Shared ramp engine for a fresh hands-free start. Opens at `fromWpm`, begins
+    /// playback immediately, and accelerates toward `targetWpm` over `duration`.
     ///
     /// Requires text armed at `.ready` (a no-op otherwise). Any manual speed change,
     /// pause, or scrub cancels a running ramp and leaves the user in control at
     /// whatever speed they chose; a rewind/forward flick keeps ramping underneath.
     private func startReadingWithRamp(targetWpm: Int,
-                                      fromWpm: Int? = nil,
-                                      duration: Double = 2.0) {
+                                      fromWpm: Int,
+                                      duration: Double) {
         guard state == .ready else { return }
         cancelRamp()
 
         // Resolve both ends onto real, in-range detents. `nearest` clamps a target
         // that's somehow out of range (preference too high/low) safely to the
-        // max/floor, so no call site can push the ramp off the speed grid. With no
-        // explicit floor, `from` resolves to the target itself, so the read opens at
-        // the cruising speed and `isClimbing` is false (no ramp). The floor is never
-        // above the target, so a floor-level target is correctly a no-op too.
+        // max/floor, so no call site can push the ramp off the speed grid. The floor
+        // is never above the target, so a floor-level target is correctly a no-op.
         let target = SpeedBand.nearest(to: targetWpm)
-        let from = SpeedBand.nearest(to: min(fromWpm ?? target.wpm, target.wpm))
+        let from = SpeedBand.nearest(to: min(fromWpm, target.wpm))
         let ramp = SpeedRamp(fromWPM: from.wpm, toWPM: target.wpm, duration: duration)
 
-        // Remember the destination so a save banks the cruising speed (matters only
-        // for an opt-in slow-start, where `from` < `target`). Open at `from` — which
-        // is the target itself in the default no-ramp case — then hand off.
+        // Remember the destination so a save banks the cruising speed. Open at
+        // `from`, then hand off to the normal Cruise engine.
         rampTargetWpm = target.wpm
         band = from
         // Bank the intended speed onto the record up front (persistedWpm == target),
         // so even an immediate pause resumes at the cruising speed, not the floor.
         saveProgress()
-        enterCruise()
+        beginCruise()
 
         // Nothing to climb (already at/above target, or zero duration): land exactly
         // on target and skip the animation.
@@ -920,6 +928,19 @@ final class ReaderViewModel {
     /// `paused` (resume where you stopped).
     func enterCruise() {
         guard state == .paused || state == .ready else { return }
+        if state == .ready, gentleStartEligible {
+            startFreshCruise()
+            return
+        }
+        beginCruise()
+    }
+
+    /// Immediate Cruise activation used for paused resumes and by the ramp after
+    /// it has installed the opening band. Keeping this separate avoids recursively
+    /// treating the ramp's own handoff as another fresh start.
+    private func beginCruise() {
+        guard state == .paused || state == .ready else { return }
+        gentleStartEligible = false
         reactivateIfCompleted()
         planResumeGlide(resumingFromPause: state == .paused)
         mode = .cruise
@@ -960,6 +981,7 @@ final class ReaderViewModel {
     /// call from a resumable state actually starts the engine.
     func startHolding() {
         guard state == .ready || state == .paused else { return }
+        if state == .ready { gentleStartEligible = false }
         reactivateIfCompleted()
         planResumeGlide(resumingFromPause: state == .paused)
         mode = .precisionHeld
@@ -1060,6 +1082,7 @@ final class ReaderViewModel {
             || item.lastTokenIndex >= toks.count - 1
         // Finished reads reopen at the top; unfinished resume from their saved spot.
         currentIndex = finished ? 0 : min(max(0, item.lastTokenIndex), toks.count - 1)
+        gentleStartEligible = finished
         band = SpeedBand(wpm: item.lastWpm)
         isLeftHanded = (item.readingHand == "left")
         state = .ready

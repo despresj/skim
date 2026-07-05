@@ -10,6 +10,8 @@ Start with these documents:
 
 ## Implementation references
 
+- [`reading-state-usability-audit.md`](reading-state-usability-audit.md) —
+  interruption, persistence, restoration, and session-replacement audit;
 - [`text-cleanup-spec.md`](text-cleanup-spec.md) — deterministic cleanup rules
   and the remaining reader-pipeline integration;
 - [`tokenizer-spec.md`](tokenizer-spec.md) — shipped tokenizer and boundary

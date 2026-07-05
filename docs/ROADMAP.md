@@ -19,20 +19,26 @@ to the reader without adding configuration or performance anxiety?
 
 ## Now — finish the reading pipeline
 
-1. **Wire text cleanup into imports.** Run the shipped cleanup engine after
+1. **Protect reading state across interruption and migration.** Close the gaps in
+   the [reading-state usability audit](reading-state-usability-audit.md): prevent
+   inbound content from silently replacing an active session, persist a canonical
+   word anchor plus pipeline identity, add version-safe restoration, and pass the
+   physical-device interruption matrix. Preserve the shipped idle-timer and
+   background pause/save behavior.
+2. **Wire text cleanup into imports.** Run the shipped cleanup engine after
    Markdown stripping and before tokenization, then verify real pasted content.
-2. **Ship phrase reading.** Specify deterministic phrase chunking, implement it
+3. **Ship phrase reading.** Specify deterministic phrase chunking, implement it
    in core, preserve word-based progress and persistence, and adopt it in the
    reader and exporters.
-3. **Validate the feel on iPhone.** Test news, email, fiction, and code-adjacent
+4. **Validate the feel on iPhone.** Test news, email, fiction, and code-adjacent
    text on a physical device; tune rhythm and phrase fallback without adding
    user-facing knobs.
 
 ## Next — teach and expand the instrument
 
-4. **First-read lesson.** Offer a short bundled sample that teaches hold, slide,
+5. **First-read lesson.** Offer a short bundled sample that teaches hold, slide,
    replay, and paused context through the reading experience itself.
-5. **Native macOS app.** Build a first-class SwiftUI macOS target on the shared
+6. **Native macOS app.** Build a first-class SwiftUI macOS target on the shared
    `SkimCore` pipeline. The first release should support clipboard/paste and text
    file input, keyboard-first playback and navigation, native menus and windows,
    local recents/resume, themes, and comprehension checks. It should not depend
