@@ -16,9 +16,10 @@ It does not define text cleanup, phrase chunking, function-word grouping, phrase
 pivots, rendering, persistence migration, or application UI.
 
 **Status:** implemented. `Tokenizer` emits explicit boundaries and the full
-CoreChecks matrix below is green. The implementation remains Foundation-only and
-does not use `NaturalLanguage`, locale-sensitive segmentation, regular
-expressions, or probabilistic rules.
+CoreChecks matrix below is green. The boundary engine remains Foundation-only
+and does not use `NaturalLanguage`, locale-sensitive segmentation, regular
+expressions, or probabilistic rules. The preceding `Markdown.strip` call does
+use regular expressions for Markdown syntax removal; that is a separate stage.
 
 ---
 
@@ -45,9 +46,69 @@ debris, or wrapped words. Those belong to a separate preprocessing stage.
 
 ---
 
+## Execution pipeline
+
+The implementation is a deterministic, left-to-right pass with one-token
+lookahead. Its stages are:
+
+1. **Strip Markdown.** `Markdown.strip` normalizes CRLF/CR newlines, removes
+   common block markers and thematic breaks, unwraps common inline formatting,
+   replaces Markdown links and images with their labels, drops code-fence
+   markers, and preserves fenced code contents. This transformed text—not the
+   raw input—is the token source.
+2. **Normalize newlines again.** `paragraphize` converts CRLF and CR to LF. This
+   is intentionally harmless after Markdown normalization and keeps the helper
+   correct if its input path changes.
+3. **Build non-empty paragraphs.** A line empty after trimming Foundation's
+   `.whitespaces` character set closes the current paragraph. Runs of blank
+   lines collapse into one
+   transition. A non-blank line is split on all Unicode whitespace and appended
+   to the current paragraph, so a single newline behaves like a space rather
+   than a paragraph break.
+4. **Walk paragraphs and words.** The outer loop assigns contiguous
+   `paragraphIndex` values. The inner loop passes the current word, the next word
+   in the same paragraph (if any), and a paragraph-final flag to `classify`.
+5. **Compute non-boundary pacing.** `classify` starts at `1.0`, raises the base
+   to `1.15` for a long word or visually complex number, then asks
+   `classifyBoundary` for the structural boundary and its pause.
+6. **Classify the boundary.** `classifyBoundary` applies the ordered decision
+   table below. The first matching rule wins; rules are not combined.
+7. **Emit immutable metadata.** The original post-Markdown word is stored with
+   the current sentence, paragraph, and global token indices, the selected
+   boundary, and the greater of the base and boundary multipliers.
+8. **Advance indices.** `tokenIndex` advances after every token. A `.sentence`
+   boundary advances `sentenceIndex` immediately. At the end of every non-empty
+   paragraph, the paragraph transition advances it once unless the final token
+   already advanced it. In the current classifier, paragraph-final precedence
+   makes the last token `.paragraph`, so the transition is the advancement path.
+
+No helper mutates display text during classification. Stripping surrounding
+quotes or brackets, skipping trailing closers, and counting letters/digits all
+operate on temporary character views.
+
+### Worked example
+
+For `Dr. Rivera paused… Then left.\n\nNext part`:
+
+| Token | Why | Boundary | Delay | Sentence | Paragraph |
+|---|---|---|---:|---:|---:|
+| `Dr.` | exact title abbreviation | `.none` | 1.0 | 0 | 0 |
+| `Rivera` | ordinary word | `.none` | 1.0 | 0 | 0 |
+| `paused…` | ellipsis before uppercase `Then` | `.sentence` | 2.0 | 0 | 0 |
+| `Then` | ordinary word after sentence advance | `.none` | 1.0 | 1 | 0 |
+| `left.` | paragraph-final precedence | `.paragraph` | 2.8 | 1 | 0 |
+| `Next` | first token after paragraph advance | `.none` | 1.0 | 2 | 1 |
+| `part` | paragraph-final precedence | `.paragraph` | 2.8 | 2 | 1 |
+
+The example also shows why `.paragraph` does not encode whether the source word
+had terminal punctuation: paragraph structure is stronger and replaces the
+weaker boundary.
+
+---
+
 ## Data model
 
-Add an explicit boundary to `ReadingToken`:
+`ReadingToken` exposes the explicit boundary produced by classification:
 
 ```swift
 public enum Boundary: Sendable, Equatable {
@@ -60,8 +121,8 @@ public enum Boundary: Sendable, Equatable {
 public let boundary: Boundary
 ```
 
-The initializer defaults `boundary` to `.none` so existing fixtures and callers
-continue to compile while the tokenizer is migrated.
+The initializer defaults `boundary` to `.none` for source compatibility with
+fixtures and callers that construct tokens directly.
 
 Boundary precedence is:
 
@@ -236,7 +297,96 @@ paragraph still starts the next paragraph in a new sentence.
 
 ---
 
-## Required CoreChecks
+## Edge cases and accepted limitations
+
+### Input and paragraph structure
+
+- Empty input, whitespace-only input, and Markdown that strips to no words emit
+  an empty array.
+- LF, CRLF, and CR line endings behave identically. One newline joins prose into
+  the same paragraph; one or more whitespace-only lines create a paragraph
+  break. Empty paragraphs are not represented, so paragraph indices have no
+  gaps.
+- Markdown list items on adjacent lines remain in one paragraph after their
+  markers are stripped. A blank line is required to create paragraph metadata.
+- Punctuation is never emitted separately. `hello,`, `alpha—beta`, and
+  `pipeline.")` each remain one display token.
+- Cleanup is not part of this function. URLs, citations, OCR debris, soft-hyphen
+  artifacts, and hard-wrapped prose can therefore become awkward tokens unless
+  the caller runs the separate cleanup stage first.
+
+### Boundary precedence
+
+- Every final token of a non-empty paragraph is `.paragraph` with delay `2.8`,
+  including `word`, `word.`, `Mr.`, `3.14`, and `Wait…`. Consumers cannot recover
+  the weaker punctuation boundary from `boundary` alone.
+- `!` and `?` win before abbreviation checks. An unusual token such as `Dr.?`
+  is a sentence boundary.
+- A trailing clause mark wins before an internal em/en dash because clause-end
+  punctuation is checked first; both produce the same `.clause` result.
+- An ellipsis classified as `.clause` still has delay `2.0`, not the ordinary
+  clause delay `1.4`. Boundary kind and pacing strength are intentionally
+  independent.
+
+### Abbreviations and lookahead
+
+- Abbreviation recognition is an exact allow-list match after stripping only
+  supported surrounding quotes/brackets. Unknown forms such as `Ph.D.` and
+  `Ave.` fall through to the ordinary-period rule.
+- Titles always suppress a sentence break when not paragraph-final. A genuine
+  sentence ending in `Dr.` followed by more text in the same paragraph is an
+  accepted false negative.
+- Initial/acronym recognition is case-sensitive and accepts only repeated
+  uppercase-letter-plus-period pairs. `J.` and `U.S.A.` match; `j.`, `Ph.D.`,
+  and `U.S` do not. A genuine sentence ending in a recognized acronym is also an
+  accepted false negative.
+- Context abbreviations and ellipses use only the next whitespace token in the
+  same paragraph. After supported opening quotes/brackets are skipped, only an
+  uppercase letter is sentence-start evidence. Lowercase text, digits, emoji,
+  symbols, or an absent lookahead do not qualify.
+- The capitalization heuristic uses Swift Unicode character properties, not a
+  language model or locale-specific sentence segmenter. Caseless scripts and
+  prose that intentionally starts lowercase cannot provide uppercase evidence.
+- The supported opener/closer sets are finite. Backticks, CJK brackets, and
+  other quote systems are not skipped unless Markdown preprocessing removes
+  them.
+
+### Periods, ellipses, and numbers
+
+- Only the last significant character controls ordinary period detection.
+  Internal periods in `3.14`, `example.com`, and `v1.2` do not end a sentence;
+  adding a final period does.
+- A closer-skipped run of two or more final periods is an ellipsis. This means
+  malformed or editorial forms such as `word..` use ellipsis behavior too.
+- Visual-number pacing is deliberately broad: any token containing a digit and
+  an ASCII comma or period qualifies, as does any token containing at least six
+  Unicode numeric characters. Dates, versions, product identifiers, and a
+  punctuation-bearing token such as `item1,` may therefore receive `1.15`.
+- Only ASCII `,` and `.` count as numeric separators. Locale-specific decimal or
+  thousands separators are not recognized by the complexity rule.
+- Long-word pacing counts Unicode letters and numbers and ignores punctuation.
+  The threshold is strictly greater than eight, so eight alphanumeric
+  characters remain at `1.0` and nine qualify for `1.15`.
+
+### Dashes and punctuation coverage
+
+- Only em dash (`—`) and en dash (`–`) are clause dashes. ASCII hyphen-minus is
+  treated as ordinary punctuation, preserving hyphenated compounds.
+- A dash must have an immediately adjacent letter or number on both sides.
+  `alpha—beta` qualifies; `alpha — beta`, `—alpha`, `beta—`, and
+  `alpha—“beta”` do not.
+- Sentence recognition understands `.`, `!`, `?`, and `…`; clause recognition
+  understands ASCII comma, semicolon, and colon. Other terminators such as the
+  ideographic full stop are preserved but have no non-paragraph boundary.
+
+These limitations are intentional consequences of a small deterministic word
+tokenizer. Expanding them should be done with fixtures because even a seemingly
+broader punctuation or abbreviation rule changes navigation, replay, pacing,
+and export timing.
+
+---
+
+## Regression coverage
 
 ### Existing behavior that must remain green
 
@@ -252,7 +402,7 @@ paragraph still starts the next paragraph in a new sentence.
 - terminal decimals such as `3.14.` ending a sentence;
 - `done. next here` remaining two sentences.
 
-### New boundary assertions
+### Boundary assertions
 
 Each fixture must assert `boundary`, `delayMultiplier`, and `sentenceIndex` where
 applicable:
@@ -285,15 +435,16 @@ Preserve this by reading the explicit `boundary` wherever pause kind is needed.
 
 ---
 
-## Implementation sequence
+## Change protocol
 
-1. Add `Boundary` and the defaulted `ReadingToken.boundary` field.
-2. Replace the single abbreviation set with the two complete sets above.
-3. Add deterministic helpers for initials/acronyms, first-core-character
-   lookahead, ellipsis recognition, and boundary classification.
-4. Emit `boundary` and derive pacing from the decision table.
-5. Add the complete CoreChecks matrix in the same change.
-6. Run `swift build`, `swift run CoreChecks`, and the relevant Xcode build.
+1. Update the decision table and abbreviation/punctuation vocabulary before
+   changing implementation behavior.
+2. Add or revise deterministic helpers rather than embedding overlapping
+   punctuation conditions in the main loop.
+3. Add a matching CoreChecks fixture that asserts `boundary`,
+   `delayMultiplier`, and `sentenceIndex` where applicable.
+4. Audit callers for attempts to infer structure from `delayMultiplier`.
+5. Run `swift build`, `swift run CoreChecks`, and the relevant Xcode build.
 
-This work ships independently while the app still displays one word per token.
-Text cleanup and phrase chunking must not be folded into the tokenizer change.
+Keep text cleanup and phrase chunking separate from tokenizer changes so each
+stage retains a deterministic contract and independently testable fixtures.

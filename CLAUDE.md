@@ -9,8 +9,9 @@ Read [docs/README.md](docs/README.md) before planning work. It defines the activ
 documents and their precedence:
 
 - `docs/skim-product-philosophy.md` — product principles;
-- `docs/trance-pass-spec.md` — canonical roadmap and delivery order;
-- focused specs linked by the roadmap, currently `docs/tokenizer-spec.md`;
+- `docs/ROADMAP.md` — the only backlog and delivery order;
+- focused specs linked by the roadmap, currently `docs/text-cleanup-spec.md` and
+  `docs/tokenizer-spec.md`;
 - `docs/superpowers/` and `rsvp_casual_reader_spec.md` — historical context only.
 
 Do not infer backlog from a historical implementation plan.

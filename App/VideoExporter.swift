@@ -63,6 +63,9 @@ enum VideoExporter {
                 AVVideoAverageBitRateKey: outW >= 1080 ? 10_000_000 : 6_000_000,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                 AVVideoMaxKeyFrameIntervalKey: settings.videoFps,
+                // The export contains static holds. B-frame reordering adds work
+                // and latency without improving those frames materially.
+                AVVideoAllowFrameReorderingKey: false,
             ],
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
@@ -96,50 +99,54 @@ enum VideoExporter {
 
         let totalFrames = max(1, timeline.totalFrames)
         let fps = Int32(timeline.fps)
+        let changeFrames = timeline.visualChangeFrames
+        // The normal path always has samples (minimum token count + positive WPM).
+        // Keep the writer valid if a future caller constructs a zero-duration
+        // timeline anyway.
+        let sampleFrames = changeFrames.isEmpty ? [0] : changeFrames
+        let totalSamples = sampleFrames.count
+        let progressStride = max(1, totalSamples / 100)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
 
-        // Render the pixels for each *distinct* phase exactly once into a scratch
-        // buffer (a word held for six frames is laid out once), then memcpy that into
-        // a fresh per-frame buffer to append. The scratch buffer is never handed to
-        // the writer, so the encoder — which may still be reading earlier frames
-        // asynchronously — never shares a buffer with our drawing. Every appended
-        // buffer is distinct and appended exactly once.
-        var cachedPhase: ExportPhase?
-        var scratch: CVPixelBuffer?
+        // MP4 samples carry presentation timestamps, so a player holds each sample
+        // until the next one. Submit only visual changes instead of allocating and
+        // copying the same 8 MB 1080p image for every frame of a word's hold.
 
         do {
-        var frame = 0
-        while frame < totalFrames {
+        for (sampleIndex, frame) in sampleFrames.enumerated() {
             try Task.checkCancellation()
+
+            // Render one buffer ahead while the encoder consumes the prior sample.
+            let phase = timeline.phase(atFrame: frame)
+            let buffer = try makeBuffer(pool: pool)
+            autoreleasepool {
+                renderInto(buffer, colorSpace: colorSpace,
+                           renderer: renderer, phase: phase, tokens: tokens)
+            }
+
             // Back-pressure: yield until the writer can take more, never blocking main.
             while !input.isReadyForMoreMediaData {
                 if writer.status == .failed {
                     throw ExportError.writerFailed(writer.error?.localizedDescription ?? "unknown")
                 }
-                try await Task.sleep(nanoseconds: 4_000_000)
+                try Task.checkCancellation()
+                try await Task.sleep(nanoseconds: 1_000_000)
             }
-
-            let phase = timeline.phase(atFrame: frame)
-            if phase != cachedPhase || scratch == nil {
-                let fresh = try makeBuffer(pool: pool)
-                renderInto(fresh, renderer: renderer, phase: phase, tokens: tokens)
-                scratch = fresh
-                cachedPhase = phase
-            }
-
-            let buffer = try makeBuffer(pool: pool)
-            copyPixels(from: scratch!, to: buffer)
 
             let time = CMTime(value: Int64(frame), timescale: fps)
             guard adaptor.append(buffer, withPresentationTime: time) else {
                 throw ExportError.appendFailed
             }
 
-            frame += 1
-            if frame % 12 == 0 || frame == totalFrames {
-                onProgress(Double(frame) / Double(totalFrames))
+            let completed = sampleIndex + 1
+            if completed % progressStride == 0 || completed == totalSamples {
+                onProgress(Double(completed) / Double(totalSamples))
             }
         }
 
+        // The last sparse sample needs an explicit end time; otherwise AVAssetWriter
+        // ends the movie at that sample's timestamp and drops its intended hold.
+        writer.endSession(atSourceTime: CMTime(value: Int64(totalFrames), timescale: fps))
         input.markAsFinished()
         await writer.finishWritingAsync()
         if writer.status == .failed {
@@ -159,7 +166,11 @@ enum VideoExporter {
     /// Draw one frame into a pixel buffer: wrap it in a CG context, flip to UIKit's
     /// top-left origin, and hand off to the shared `FrameRenderer`.
     private static func renderInto(
-        _ buffer: CVPixelBuffer, renderer: FrameRenderer, phase: ExportPhase, tokens: [ReadingToken]
+        _ buffer: CVPixelBuffer,
+        colorSpace: CGColorSpace,
+        renderer: FrameRenderer,
+        phase: ExportPhase,
+        tokens: [ReadingToken]
     ) {
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
@@ -173,7 +184,7 @@ enum VideoExporter {
             height: CVPixelBufferGetHeight(buffer),
             bitsPerComponent: 8,
             bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: colorSpace,
             bitmapInfo: bitmapInfo
         ) else { return }
 
@@ -185,32 +196,6 @@ enum VideoExporter {
             word: phase.wordText(tokens: tokens),
             progress: phase.readingProgress(tokenCount: tokens.count))
         UIGraphicsPopContext()
-    }
-
-    /// Copy raw pixels between two same-pool buffers, row by row so any row padding
-    /// is honored (buffers from one pool share a layout, but this stays correct even
-    /// if they didn't).
-    private static func copyPixels(from src: CVPixelBuffer, to dst: CVPixelBuffer) {
-        CVPixelBufferLockBaseAddress(src, .readOnly)
-        CVPixelBufferLockBaseAddress(dst, [])
-        defer {
-            CVPixelBufferUnlockBaseAddress(dst, [])
-            CVPixelBufferUnlockBaseAddress(src, .readOnly)
-        }
-        guard let srcBase = CVPixelBufferGetBaseAddress(src),
-              let dstBase = CVPixelBufferGetBaseAddress(dst) else { return }
-
-        let srcRow = CVPixelBufferGetBytesPerRow(src)
-        let dstRow = CVPixelBufferGetBytesPerRow(dst)
-        let height = CVPixelBufferGetHeight(dst)
-        if srcRow == dstRow {
-            memcpy(dstBase, srcBase, srcRow * height)
-        } else {
-            let rowBytes = min(srcRow, dstRow)
-            for y in 0..<height {
-                memcpy(dstBase + y * dstRow, srcBase + y * srcRow, rowBytes)
-            }
-        }
     }
 
     private static func makeBuffer(pool: CVPixelBufferPool) throws -> CVPixelBuffer {

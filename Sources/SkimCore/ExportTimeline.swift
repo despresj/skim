@@ -105,6 +105,27 @@ public struct ExportTimeline: Sendable {
     /// or just past `totalDuration`.
     public var totalFrames: Int { Int((totalDuration * Double(fps)).rounded()) }
 
+    /// Frame numbers where the rendered image changes. MP4 export only needs to
+    /// submit these frames: video players hold each sample until the next sample's
+    /// presentation timestamp. This preserves the frame-quantized timeline while
+    /// avoiding dozens of identical full-resolution buffers for every word.
+    public var visualChangeFrames: [Int] {
+        guard totalFrames > 0 else { return [] }
+
+        var frames: [Int] = []
+        frames.reserveCapacity(min(totalFrames, tokenStarts.count + 2))
+
+        var previous: ExportPhase?
+        for frame in 0..<totalFrames {
+            let phase = phase(atFrame: frame)
+            if phase != previous {
+                frames.append(frame)
+                previous = phase
+            }
+        }
+        return frames
+    }
+
     /// Absolute start time (seconds) of the reading section.
     public var readingStart: Double { titleDuration }
 

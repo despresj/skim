@@ -1,8 +1,8 @@
 # The trance pass — remove trance-breakers before adding surfaces
 
-> **Canonical roadmap.** Current documentation structure and shipped-state
-> summary live in [`README.md`](README.md). Historical plans under
-> `superpowers/` are not backlog.
+> **Status: superseded roadmap record.** The active backlog and delivery order
+> now live in [`ROADMAP.md`](ROADMAP.md). This document is retained for the
+> rationale and acceptance details behind the reading-pipeline work.
 
 Four passes, shipped in order. Passes 1–3 make the product match the promise in
 `skim-product-philosophy.md`; pass 4 teaches the finished interaction. The test

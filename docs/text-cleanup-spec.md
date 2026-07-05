@@ -20,10 +20,10 @@ It does not define tokenization, pacing, boundaries, sentence indices, phrase
 chunking, rendering, or persistence. Word semantics belong to
 [`tokenizer-spec.md`](tokenizer-spec.md).
 
-**Status:** core implemented for Pass 2 of
-[`trance-pass-spec.md`](trance-pass-spec.md). `TextCleanup.clean` and its fixtures
-are green; wiring it into the reader pipeline is the remaining follow-up (see the
-integration note below). It ships independently of tokenizer hardening. Cleanup is
+**Status:** core implemented. `TextCleanup.clean` and its fixtures are green;
+wiring it into the reader pipeline is the remaining follow-up tracked in
+[`ROADMAP.md`](ROADMAP.md) (see the integration note below). It ships
+independently of tokenizer hardening. Cleanup is
 `Foundation`-only. Unlike the tokenizer, this stage **uses `NSRegularExpression`**:
 URLs, citations, and entities are naturally pattern-shaped, and anchored patterns
 paired with idempotence fixtures keep the behavior deterministic and testable. The
@@ -33,8 +33,7 @@ tokenizer remains regex-free.
 
 ## Pipeline position
 
-Cleanup runs **after** Markdown removal and **before** word tokenization, per the
-roadmap:
+Cleanup runs **after** Markdown removal and **before** word tokenization:
 
 ```text
 raw input

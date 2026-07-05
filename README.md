@@ -22,8 +22,9 @@ sentence, and release or tap to return to the surrounding prose.
 - MP4 and GIF export.
 - Optional BYOK OpenAI comprehension checks.
 
-Phrase reading is the main unfinished product capability. The current delivery
-order is maintained in [docs/trance-pass-spec.md](docs/trance-pass-spec.md).
+Phrase reading is the main unfinished product capability. A native macOS app is
+planned after the shared reading pipeline settles. The current delivery order is
+maintained in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Repository layout
 
@@ -41,8 +42,8 @@ SwiftPM package keeps the core independently buildable on macOS.
 
 ## Documentation
 
-Start with [docs/README.md](docs/README.md). It identifies the active roadmap,
-focused implementation specs, product philosophy, and historical archive.
+Start with [docs/README.md](docs/README.md), or go directly to the
+[roadmap](docs/ROADMAP.md).
 
 The original [rsvp_casual_reader_spec.md](rsvp_casual_reader_spec.md) is retained
 as historical product context; it is no longer the implementation authority.

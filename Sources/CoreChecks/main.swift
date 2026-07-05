@@ -762,6 +762,10 @@ do {
     expectClose(tl.totalDuration, 0.58 + 1.8, "no title -> reading + end card only")
     // Frame math: 2.38s at 30fps = 71.4 -> 71 frames.
     expectEqual(tl.totalFrames, 71, "totalFrames rounds totalDuration * fps")
+    expectEqual(tl.visualChangeFrames, [0, 3, 6, 10, 18],
+                "MP4 samples only the first frame of each word and the end card")
+    expect(tl.visualChangeFrames.count < tl.totalFrames,
+           "change-only sampling removes duplicate hold frames")
 }
 do {
     // Pacing honors the real tokenizer rhythm: a period doubles the breath.
@@ -776,6 +780,8 @@ do {
     // 0.25 falls in token 1's window [0.1, 0.3).
     expectEqual(tl.phase(atTime: 1.8 + 0.25), .reading(tokenIndex: 1), "mid-reading resolves the active token")
     expectEqual(tl.phase(atTime: 999), .end, "past the end -> end card")
+    expectEqual(tl.phase(atFrame: tl.visualChangeFrames[0]), .title,
+                "the first sparse sample preserves the title card")
 }
 do {
     // No title card means reading starts at t=0 (title phase never returned).
@@ -787,6 +793,18 @@ do {
     let lastReading = tl.readingDuration - 0.001
     expectEqual(tl.phase(atTime: lastReading), .reading(tokenIndex: tokens.count - 1),
                 "just before the reading end is still the last word")
+}
+do {
+    let tokens = Tokenizer.tokenize("one two three four five")
+    let tl = ExportTimeline(tokens: tokens, wpm: 300, fps: 30,
+                            titleDuration: 0, endDuration: 0)
+    expectEqual(tl.visualChangeFrames.first, 0,
+                "a card-free sparse timeline starts with the first word")
+    expectEqual(tl.visualChangeFrames.count, tokens.count,
+                "a card-free export submits exactly one sample per visible word")
+    expectEqual(tl.phase(atFrame: tl.visualChangeFrames.last!),
+                .reading(tokenIndex: tokens.count - 1),
+                "the final sparse sample is the final word when there is no end card")
 }
 
 print("ReadingNavigation — rail flick clamping")
