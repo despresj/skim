@@ -15,6 +15,7 @@ to the reader without adding configuration or performance anxiety?
 - hold-to-read and hands-free Cruise with gesture-driven speed and navigation;
 - paused context, progress, time remaining, recents, resume, and review;
 - local themes, MP4/GIF export, and optional BYOK comprehension checks;
+- macOS `skim-video` Markdown/text-to-MP4 command using the shared exporter;
 - deterministic tokenizer boundaries and the core text-cleanup engine.
 
 ## Now — finish the reading pipeline
@@ -27,9 +28,11 @@ to the reader without adding configuration or performance anxiety?
    background pause/save behavior.
 2. **Wire text cleanup into imports.** Run the shipped cleanup engine after
    Markdown stripping and before tokenization, then verify real pasted content.
-3. **Ship phrase reading.** Specify deterministic phrase chunking, implement it
-   in core, preserve word-based progress and persistence, and adopt it in the
-   reader and exporters.
+3. **Ship phrase reading.** Deterministic phrase chunking is specified in
+   [`phrase-chunking-spec.md`](phrase-chunking-spec.md) and implemented in core
+   with word-range bookkeeping. Remaining: phrase-aware pivot and rendering,
+   word-ordinal progress and persistence migration, and adoption in the reader
+   and exporters as one deployable change.
 4. **Validate the feel on iPhone.** Test news, email, fiction, and code-adjacent
    text on a physical device; tune rhythm and phrase fallback without adding
    user-facing knobs.

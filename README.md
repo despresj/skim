@@ -20,6 +20,8 @@ sentence, and release or tap to return to the surrounding prose.
 - Local recents, resume positions, completion review, and an ideas scratchpad.
 - Five system-aware color themes.
 - MP4 and GIF export.
+- A macOS `skim-video` command for rendering Markdown or plain text as the same
+  1080×1920 Skim-paced MP4.
 - Optional BYOK OpenAI comprehension checks.
 
 Phrase reading is the main unfinished product capability. A native macOS app is
@@ -32,13 +34,17 @@ maintained in [docs/ROADMAP.md](docs/ROADMAP.md).
 App/                  SwiftUI application, UIKit bridges, export, and services
 Sources/SkimCore/     Pure reading, persistence, and comprehension logic
 Sources/CoreChecks/   Dependency-free core verification executable
+Sources/SkimVideo/    Shared CoreText renderer and AVFoundation MP4 exporter
+Sources/SkimVideoCLI/ macOS skim-video command
+Sources/VideoChecks/  AVFoundation export verification executable
 docs/                 Active documentation and historical design records
-Package.swift         SwiftPM manifest for SkimCore and CoreChecks
+Package.swift         SwiftPM manifest for core, video library, checks, and CLI
 project.yml           XcodeGen definition for the iOS application
 ```
 
-The iOS target compiles `App/` and `Sources/SkimCore/` into one module. The
-SwiftPM package keeps the core independently buildable on macOS.
+The iOS target compiles `App/`, `Sources/SkimCore/`, and `Sources/SkimVideo/`
+into one module. SwiftPM builds the same core and video implementation for the
+macOS CLI.
 
 ## Documentation
 
@@ -57,6 +63,31 @@ swift run CoreChecks
 
 `CoreChecks` is the repository's dependency-free assertion suite. Add matching
 checks whenever core behavior changes.
+
+## Render a video from Markdown
+
+Build the command, then give it a Markdown/text file and output path:
+
+```sh
+swift build -c release --product skim-video
+.build/release/skim-video article.md -o article.mp4 --wpm 400
+```
+
+It also accepts stdin:
+
+```sh
+pbpaste | .build/release/skim-video -o clipboard.mp4 --title "Reading demo"
+```
+
+The output is a silent 1080×1920 H.264 MP4 at 30 fps using Skim's real Markdown
+stripping, tokenizer, punctuation-aware cadence, ORP pivot, cards, progress, and
+watermark. Run `.build/release/skim-video --help` for card and branding options.
+
+Verify the Apple-framework exporter with:
+
+```sh
+swift run VideoChecks
+```
 
 ## Build the iOS app
 

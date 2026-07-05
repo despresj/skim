@@ -1,5 +1,5 @@
+import CoreGraphics
 import ImageIO
-import UIKit
 import UniformTypeIdentifiers
 
 /// Renders pasted text into a short looping GIF preview — the secondary, advanced
@@ -56,12 +56,6 @@ enum GIFExporter {
             kCGImagePropertyGIFUnclampedDelayTime as String: delay,
         ]] as CFDictionary
 
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let imageRenderer = UIGraphicsImageRenderer(
-            size: CGSize(width: settings.gifSize.width, height: settings.gifSize.height),
-            format: format)
         let renderer = FrameRenderer(
             width: settings.gifSize.width, height: settings.gifSize.height,
             showProgressBar: settings.includeProgressBar,
@@ -79,13 +73,13 @@ enum GIFExporter {
             if phase == cachedPhase, let cached = cachedImage {
                 cg = cached
             } else {
-                let image = imageRenderer.image { _ in
-                    renderer.drawContents(
-                        phase: phase,
-                        word: phase.wordText(tokens: tokens),
-                        progress: phase.readingProgress(tokenCount: tokens.count))
-                }
-                guard let made = image.cgImage else { continue }
+                guard let made = renderImage(
+                    width: settings.gifSize.width,
+                    height: settings.gifSize.height,
+                    renderer: renderer,
+                    phase: phase,
+                    tokens: tokens
+                ) else { continue }
                 cg = made
                 cachedPhase = phase
                 cachedImage = made
@@ -105,5 +99,32 @@ enum GIFExporter {
             try? FileManager.default.removeItem(at: url)
             throw error
         }
+    }
+
+    private static func renderImage(
+        width: Int,
+        height: Int,
+        renderer: FrameRenderer,
+        phase: ExportPhase,
+        tokens: [ReadingToken]
+    ) -> CGImage? {
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+            | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: bitmapInfo
+        ) else { return nil }
+        renderer.draw(
+            in: context,
+            phase: phase,
+            word: phase.wordText(tokens: tokens),
+            progress: phase.readingProgress(tokenCount: tokens.count)
+        )
+        return context.makeImage()
     }
 }

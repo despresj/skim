@@ -91,7 +91,15 @@ final class ExportViewModel: Identifiable {
                 let url: URL
                 switch settings.format {
                 case .mp4:
-                    url = try await VideoExporter.export(text: text, settings: settings, onProgress: onProgress)
+                    let destination = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("Skim-\(UUID().uuidString).mp4")
+                    let result = try await VideoExporter.export(
+                        text: text,
+                        options: settings.videoOptions,
+                        to: destination,
+                        onProgress: onProgress
+                    )
+                    url = result.url
                 case .gif:
                     url = try await GIFExporter.export(text: text, settings: settings, onProgress: onProgress)
                 }

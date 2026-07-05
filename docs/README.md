@@ -16,6 +16,10 @@ Start with these documents:
   and the remaining reader-pipeline integration;
 - [`tokenizer-spec.md`](tokenizer-spec.md) — shipped tokenizer and boundary
   contract;
+- [`phrase-chunking-spec.md`](phrase-chunking-spec.md) — deterministic phrase
+  grouping over word tokens (core shipped; reader adoption pending);
+- [`video-export-cli-scope.md`](video-export-cli-scope.md) — shipped macOS CLI
+  and shared video-export architecture;
 - [`shortcuts.md`](shortcuts.md) — iOS Shortcut and deep-link setup.
 
 These documents define how committed work behaves. They do not add backlog.

@@ -76,6 +76,23 @@ struct ExportSettings: Equatable, Sendable {
     /// Whether an end card actually renders: MP4 only, toggled on. GIFs carry no cards.
     var rendersEndCard: Bool { format == .mp4 && includeEndCard }
 
+    /// Shared MP4 options consumed identically by the iPhone app and CLI.
+    var videoOptions: VideoExportOptions {
+        VideoExportOptions(
+            wpm: wpm,
+            width: videoSize.width,
+            height: videoSize.height,
+            fps: videoFps,
+            title: title,
+            sourceCredit: sourceCredit,
+            endCardText: endCardText,
+            includeTitleCard: includeTitleCard,
+            includeEndCard: includeEndCard,
+            includeProgressBar: includeProgressBar,
+            includeWatermark: includeWatermark
+        )
+    }
+
     /// The pacing-driven timeline for these settings. Card durations collapse to
     /// zero when a card won't render, so the estimate and the render always agree.
     func timeline(for tokens: [ReadingToken]) -> ExportTimeline {
@@ -117,20 +134,5 @@ struct ExportSettings: Equatable, Sendable {
             }
             return nil
         }
-    }
-}
-
-extension ExportPhase {
-    /// The word to draw for a reading frame (empty for cards).
-    func wordText(tokens: [ReadingToken]) -> String {
-        if case let .reading(i) = self, tokens.indices.contains(i) { return tokens[i].text }
-        return ""
-    }
-
-    /// Reading progress 0…1 for the bottom bar, derived from token position so it's
-    /// constant within a held word (keeps the per-phase frame cache exact).
-    func readingProgress(tokenCount: Int) -> Double {
-        guard case let .reading(i) = self, tokenCount > 0 else { return 0 }
-        return Double(i + 1) / Double(tokenCount)
     }
 }

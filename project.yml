@@ -21,6 +21,7 @@ targets:
     sources:
       - path: App
       - path: Sources/SkimCore
+      - path: Sources/SkimVideo
     # XcodeGen-managed Info.plist (not hand-edited). We need an explicit plist —
     # not the generated one — because CFBundleURLTypes is an array and can't be
     # expressed as a scalar INFOPLIST_KEY_*. The four keys below were previously
