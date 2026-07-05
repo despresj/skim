@@ -10,8 +10,8 @@ documents and their precedence:
 
 - `docs/skim-product-philosophy.md` — product principles;
 - `docs/ROADMAP.md` — the only backlog and delivery order;
-- focused specs linked by the roadmap, currently `docs/text-cleanup-spec.md` and
-  `docs/tokenizer-spec.md`;
+- focused specs linked by the roadmap, currently `docs/text-cleanup-spec.md`,
+  `docs/tokenizer-spec.md`, and `docs/phrase-chunking-spec.md`;
 - `docs/superpowers/` and `rsvp_casual_reader_spec.md` — historical context only.
 
 Do not infer backlog from a historical implementation plan.
@@ -55,6 +55,8 @@ Set `SKIM_SAMPLE` in the launch environment to preload development text.
 Pure Swift/Foundation logic with no UIKit or SwiftUI imports:
 
 - `Tokenizer` emits word tokens with rhythm and sentence/paragraph metadata.
+- `PhraseChunker` groups word tokens into deterministic phrase units with
+  word-range bookkeeping (core only; the reader still consumes word tokens).
 - `Pacing`, `SpeedBand`, and `SpeedRamp` own timing and the 300–1000 WPM grid.
 - `SentenceNavigation`, `ReadingNavigation`, and `ResumeGlide` own movement and
   re-entry behavior.

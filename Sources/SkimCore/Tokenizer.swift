@@ -7,8 +7,10 @@ import Foundation
 public enum Tokenizer {
     private static let sentenceEnders: Set<Character> = [".", "!", "?", "…"]
     private static let clauseEnders: Set<Character> = [",", ";", ":"]
-    private static let closers: Set<Character> = ["\"", "'", "”", "’", "»", ")", "]", "}"]
-    private static let openers: Set<Character> = ["\"", "'", "“", "‘", "«", "(", "[", "{"]
+    // Shared with `PhraseChunker` for leader matching, so the two stages can
+    // never disagree about what counts as surrounding punctuation.
+    static let closers: Set<Character> = ["\"", "'", "”", "’", "»", ")", "]", "}"]
+    static let openers: Set<Character> = ["\"", "'", "“", "‘", "«", "(", "[", "{"]
     private static let dashes: Set<Character> = ["—", "–"]
 
     // Title abbreviations: their trailing period never ends a sentence, even

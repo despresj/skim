@@ -327,6 +327,107 @@ do {
     expectEqual(t[0].boundary, .none, "bare 3.14 -> .none")
 }
 
+print("PhraseChunker — leader grouping")
+do {
+    let p = PhraseChunker.chunk(Tokenizer.tokenize("The quick brown fox jumped over the lazy dog."))
+    expectEqual(
+        p.map(\.text),
+        ["The quick", "brown", "fox", "jumped", "over the lazy", "dog."],
+        "leaders pull in the next word; content words stand alone"
+    )
+    expectClose(p[0].delayMultiplier, 2.0, "phrase multiplier is the sum of its members")
+    expectClose(p[4].delayMultiplier, 3.0, "leader chain sums three ordinary words")
+    expectEqual(p[5].boundary, .paragraph, "paragraph-final word keeps its boundary")
+    expectEqual(p.map(\.phraseIndex), [0, 1, 2, 3, 4, 5], "phrase indices run 0..n")
+}
+do {
+    let p = PhraseChunker.chunk(Tokenizer.tokenize("He said, in time, we adapt."))
+    expectEqual(p.map(\.text), ["He said,", "in time,", "we adapt."], "a phrase absorbs its final boundary word")
+    expectEqual(p.map(\.boundary), [.clause, .clause, .paragraph], "phrase boundary is the last member's")
+    expectClose(p.map(\.delayMultiplier), [2.4, 2.4, 3.8], "boundary pauses ride along in the sum")
+}
+do {
+    // A phrase never crosses a clause, sentence, or paragraph boundary.
+    let p = PhraseChunker.chunk(Tokenizer.tokenize("done. and then some"))
+    expectEqual(p[0].text, "done.", "a sentence boundary ends the phrase before any leader can extend")
+    expectEqual(p[1].text, "and then some", "grouping restarts cleanly after the boundary")
+}
+
+print("PhraseChunker — budgets and degradation")
+do {
+    let p = PhraseChunker.chunk(Tokenizer.tokenize("it to the sea today"))
+    expectEqual(p.map(\.text), ["it to the", "sea", "today"], "leader chains cap at three words")
+}
+do {
+    let p = PhraseChunker.chunk(Tokenizer.tokenize("with extraordinary care here"))
+    expectEqual(p[0].text, "with", "the 16-character budget refuses an oversized join")
+    expectEqual(p[1].text, "extraordinary", "the long word stands alone with word-mode pacing")
+    expectClose(p[1].delayMultiplier, 1.15, "long-word pacing survives chunking")
+}
+do {
+    let p = PhraseChunker.chunk(Tokenizer.tokenize("Pi is 3.14159 forever… almost."))
+    expectEqual(
+        p.map(\.text),
+        ["Pi", "is", "3.14159", "forever…", "almost."],
+        "digits are hostile: a stranded leader and a solo number, no merge"
+    )
+    expectClose(p[2].delayMultiplier, 1.15, "complex-number pacing survives chunking")
+}
+do {
+    let p = PhraseChunker.chunk(Tokenizer.tokenize("the foo_bar here"))
+    expectEqual(p.map(\.text), ["the", "foo_bar", "here"], "code symbols are hostile to grouping")
+}
+do {
+    let p = PhraseChunker.chunk(Tokenizer.tokenize(#""the end." Next"#))
+    expectEqual(p[0].text, #""the end.""#, "leader matching sees through surrounding quotes")
+    expectEqual(p[0].boundary, .sentence, "the quoted phrase keeps its sentence boundary")
+}
+do {
+    let p = PhraseChunker.chunk(Tokenizer.tokenize("so it goes\n\nagain"))
+    expectEqual(p.map(\.text), ["so it goes", "again"], "a paragraph break is always a phrase break")
+    expectEqual(p.map(\.paragraphIndex), [0, 1], "phrases carry their paragraph index")
+    expectEqual(p.map(\.sentenceIndex), [0, 1], "phrases carry their sentence index")
+}
+do {
+    expect(PhraseChunker.chunk([]).isEmpty, "no tokens -> no phrases")
+    expect(PhraseChunker.chunk(Tokenizer.tokenize("")).isEmpty, "empty text -> no phrases")
+}
+
+print("PhraseChunker — invariants over realistic text")
+do {
+    let corpus = [
+        "Dr. Rivera paused… Then left.\n\nNext part begins here, quietly, and ends.",
+        #"The API returned {"ok": true} — check v2.1 of the docs at example.com/path now."#,
+        #""No," she said. "We can't stop here. This is bat country!""#,
+        "In 2024, revenue grew 12.5% to $1,300,000 — approx. the estimate.\n\nWe should have known better than to bet against it.",
+    ]
+    for (n, text) in corpus.enumerated() {
+        let words = Tokenizer.tokenize(text)
+        let phrases = PhraseChunker.chunk(words)
+
+        var ok = true
+        var cursor = 0
+        for p in phrases {
+            let members = Array(words[p.wordRange])
+            if p.wordRange.lowerBound != cursor { ok = false }
+            cursor = p.wordRange.upperBound
+            if p.text != members.map(\.text).joined(separator: " ") { ok = false }
+            if p.boundary != members.last?.boundary { ok = false }
+            if members.dropLast().contains(where: { $0.boundary != .none }) { ok = false }
+            if members.contains(where: { $0.sentenceIndex != p.sentenceIndex || $0.paragraphIndex != p.paragraphIndex }) { ok = false }
+            if p.wordRange.count > PhraseChunker.maxWordsPerPhrase { ok = false }
+            if p.wordRange.count > 1 && p.text.count > PhraseChunker.maxPhraseCharacters { ok = false }
+        }
+        if cursor != words.count { ok = false }
+        expect(ok, "corpus \(n): partition, reconstruction, boundaries, indices, budgets all hold")
+        expectClose(
+            phrases.reduce(0) { $0 + $1.delayMultiplier },
+            words.reduce(0) { $0 + $1.delayMultiplier },
+            "corpus \(n): total paced duration identical to the word stream"
+        )
+    }
+}
+
 print("Markdown")
 do {
     expectEqual(Markdown.strip("**bold** and *italic*"), "bold and italic", "unwraps bold and italic")

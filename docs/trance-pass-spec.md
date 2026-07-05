@@ -20,7 +20,7 @@ summaries, dashboards, and additional settings knobs.
 |---|---|---|
 | 1. Screen wake + time left | Shipped | Implemented with CoreChecks coverage. |
 | 2. Text cleanup | Core shipped | `TextCleanup.clean` and fixtures land in [`text-cleanup-spec.md`](text-cleanup-spec.md); wiring it into the reader pipeline is the remaining step. |
-| 3. Phrase reading | Tokenizer shipped | `Tokenizer` emits explicit boundaries per [`tokenizer-spec.md`](tokenizer-spec.md); phrase chunking still needs its own final spec. |
+| 3. Phrase reading | Core chunking shipped | `Tokenizer` emits explicit boundaries per [`tokenizer-spec.md`](tokenizer-spec.md); `PhraseChunker` groups them per [`phrase-chunking-spec.md`](phrase-chunking-spec.md). App adoption (pivot, rendering, index migration) is the remaining step. |
 | 4. First-read lesson | Planned | Starts only after phrase reading is validated on device. |
 
 Tokenizer behavior is defined in [`tokenizer-spec.md`](tokenizer-spec.md). That
