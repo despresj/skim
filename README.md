@@ -1,8 +1,8 @@
 # Skim
 
-Skim is a clipboard-first reading instrument for iPhone. It delivers text at a
-controlled cadence so the reader can focus on comprehension instead of scrolling
-and self-pacing.
+Skim is a clipboard-first reading instrument for iPhone and Mac. It delivers
+text at a controlled cadence so the reader can focus on comprehension instead
+of scrolling and self-pacing.
 
 Copy or import text, then hold anywhere to read or double-tap for hands-free
 Cruise. Slide vertically to change speed, flick horizontally to replay or skip a
@@ -23,15 +23,18 @@ sentence, and release or tap to return to the surrounding prose.
 - A macOS `skim-video` command for rendering Markdown or plain text as the same
   1080×1920 Skim-paced MP4.
 - Optional BYOK OpenAI comprehension checks.
+- A native macOS summon panel (⌥Space): clipboard and Services-menu import,
+  hold-space reading, sentence capture to a plain Markdown file, recents,
+  resume, and the same five themes.
 
-Phrase reading is the main unfinished product capability. A native macOS app is
-planned after the shared reading pipeline settles. The current delivery order is
-maintained in [docs/ROADMAP.md](docs/ROADMAP.md).
+Phrase reading is the main unfinished product capability. The current delivery
+order is maintained in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Repository layout
 
 ```text
 App/                  SwiftUI application, UIKit bridges, export, and services
+MacApp/               macOS summon-panel app (AppKit shell + SwiftUI surface)
 Sources/SkimCore/     Pure reading, persistence, and comprehension logic
 Sources/CoreChecks/   Dependency-free core verification executable
 Sources/SkimVideo/    Shared CoreText renderer and AVFoundation MP4 exporter
@@ -39,12 +42,14 @@ Sources/SkimVideoCLI/ macOS skim-video command
 Sources/VideoChecks/  AVFoundation export verification executable
 docs/                 Active documentation and historical design records
 Package.swift         SwiftPM manifest for core, video library, checks, and CLI
-project.yml           XcodeGen definition for the iOS application
+project.yml           XcodeGen definition for the iOS and macOS applications
 ```
 
 The iOS target compiles `App/`, `Sources/SkimCore/`, and `Sources/SkimVideo/`
-into one module. SwiftPM builds the same core and video implementation for the
-macOS CLI.
+into one module; the macOS target compiles `MacApp/` and `Sources/SkimCore/`
+the same way, so neither platform imports the core as a framework and the
+reading model cannot fork. SwiftPM builds the same core and video
+implementation for the macOS CLI.
 
 ## Documentation
 
@@ -110,6 +115,20 @@ open Skim.xcodeproj
 file.
 
 Set `SKIM_SAMPLE` in the launch environment to preload text during development.
+
+## Build and run the Mac app
+
+```sh
+xcodegen generate
+xcodebuild -project Skim.xcodeproj -scheme SkimMac build
+open ~/Library/Developer/Xcode/DerivedData/Skim-*/Build/Products/Debug/Skim.app
+```
+
+Skim for Mac is a menu-bar agent (no Dock icon). Copy text anywhere and press
+⌥Space; hold space to read, arrows to steer, ⏎ to capture the current sentence
+into `~/Documents/Skim Captures.md` (point the `skim.captureFile` default at a
+vault note to capture there instead), Esc to dismiss. "Read in Skim" also
+appears in every app's Services menu for selected text.
 
 ## Deploy to a paired iPhone
 

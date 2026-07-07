@@ -671,6 +671,34 @@ do {
                 "fullText and proseMap return the identical string")
 }
 
+print("ReadingContext.sentence")
+do {
+    let t = Tokenizer.tokenize("First one here. Second sentence, with a clause. Third.")
+    expectEqual(ReadingContext.sentence(tokens: t, at: 0), "First one here.",
+                "start of first sentence")
+    expectEqual(ReadingContext.sentence(tokens: t, at: 2), "First one here.",
+                "last word of first sentence")
+    expectEqual(ReadingContext.sentence(tokens: t, at: 5), "Second sentence, with a clause.",
+                "mid-word lands on the whole second sentence")
+    expectEqual(ReadingContext.sentence(tokens: t, at: t.count - 1), "Third.",
+                "final one-word sentence")
+}
+do {
+    let t = Tokenizer.tokenize("No terminal punctuation at all")
+    expectEqual(ReadingContext.sentence(tokens: t, at: 2), "No terminal punctuation at all",
+                "unterminated text is one sentence")
+}
+do {
+    let t = Tokenizer.tokenize("Para one ends\n\nPara two starts fresh.")
+    expectEqual(ReadingContext.sentence(tokens: t, at: 0), "Para one ends",
+                "paragraph break closes a sentence without punctuation")
+    expectEqual(ReadingContext.sentence(tokens: t, at: 3), "Para two starts fresh.",
+                "sentence after the paragraph break stands alone")
+}
+expectEqual(ReadingContext.sentence(tokens: [], at: 0), "", "empty tokens -> empty string")
+expectEqual(ReadingContext.sentence(tokens: Tokenizer.tokenize("word"), at: 9), "",
+            "out-of-range index -> empty string")
+
 print("TextHash")
 expectEqual(TextHash.of("hello"), TextHash.of("hello"), "same text -> same hash (stable across calls)")
 expect(TextHash.of("hello") != TextHash.of("Hello"), "different text -> different hash")

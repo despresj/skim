@@ -16,7 +16,11 @@ to the reader without adding configuration or performance anxiety?
 - paused context, progress, time remaining, recents, resume, and review;
 - local themes, MP4/GIF export, and optional BYOK comprehension checks;
 - macOS `skim-video` Markdown/text-to-MP4 command using the shared exporter;
-- deterministic tokenizer boundaries and the core text-cleanup engine.
+- deterministic tokenizer boundaries and the core text-cleanup engine;
+- the macOS summon panel (⌥Space): clipboard and Services import through the
+  cleanup engine, hold-space reading, sentence capture to plain Markdown,
+  recents/resume, and themes on the shared core
+  ([design](superpowers/specs/2026-07-06-macos-summon-panel-design.md)).
 
 ## Now — finish the reading pipeline
 
@@ -41,14 +45,11 @@ to the reader without adding configuration or performance anxiety?
 
 5. **First-read lesson.** Offer a short bundled sample that teaches hold, slide,
    replay, and paused context through the reading experience itself.
-6. **Native macOS app.** Build a first-class SwiftUI macOS target on the shared
-   `SkimCore` pipeline. The first release should support clipboard/paste and text
-   file input, keyboard-first playback and navigation, native menus and windows,
-   local recents/resume, themes, and comprehension checks. It should not depend
-   on accounts or cloud sync, and it should not be a Catalyst or web wrapper.
-
-The macOS target begins after the shared phrase-reading pipeline settles, so the
-iPhone and Mac do not fork the core reading model.
+6. **Finish the macOS app.** The summon panel shipped ahead of schedule on the
+   shared word-token pipeline (it inherits phrase reading when core ships it).
+   Remaining from the original scope: text-file input, comprehension checks on
+   Mac, and a physical feel pass across real reading material. Still no
+   accounts, cloud sync, Catalyst, or web wrapper.
 
 ## Later — evaluate after the Mac release
 

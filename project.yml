@@ -58,3 +58,37 @@ targets:
         CODE_SIGN_STYLE: Automatic
         # Personal team, so device signing survives `xcodegen generate`.
         DEVELOPMENT_TEAM: Z26YTV7798
+
+  SkimMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "15.0"
+    # Same pattern as the iPhone target: the Mac shell compiles the pure core
+    # directly, so app code uses core types without `import SkimCore` and the
+    # reading model can never fork between platforms.
+    sources:
+      - path: MacApp
+      - path: Sources/SkimCore
+    info:
+      path: MacApp/Info.plist
+      properties:
+        # Background agent: menu-bar presence + summon panel, no Dock icon.
+        LSUIElement: true
+        # "Read in Skim" appears in every app's Services menu for selected
+        # text — the second universal input next to the clipboard. Handled by
+        # AppDelegate.readInSkim. NSPortName must match the executable name.
+        NSServices:
+          - NSMenuItem:
+              default: Read in Skim
+            NSMessage: readInSkim
+            NSPortName: Skim
+            NSSendTypes: [NSStringPboardType]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.despresj.skim.mac
+        PRODUCT_NAME: Skim
+        # Ad-hoc signing: a personal, locally-run agent app. Developer-cert
+        # signing from the CLI trips on a locked keychain (errSecInternalComponent)
+        # and buys nothing for a non-distributed build.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"

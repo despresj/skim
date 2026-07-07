@@ -38,6 +38,20 @@ public enum ReadingContext {
         return Window(before: pre, current: tokens[index].text, after: post)
     }
 
+    /// The complete sentence containing the token at `index`, space-joined in
+    /// display form — what copy-sentence and capture hand outward. Walks
+    /// `sentenceIndex` metadata (never punctuation), so it agrees exactly with
+    /// sentence navigation. Out-of-range `index` yields an empty string.
+    public static func sentence(tokens: [ReadingToken], at index: Int) -> String {
+        guard tokens.indices.contains(index) else { return "" }
+        let target = tokens[index].sentenceIndex
+        var lo = index
+        while lo > 0, tokens[lo - 1].sentenceIndex == target { lo -= 1 }
+        var hi = index
+        while hi < tokens.count - 1, tokens[hi + 1].sentenceIndex == target { hi += 1 }
+        return tokens[lo...hi].map(\.text).joined(separator: " ")
+    }
+
     /// Reassemble the whole text from its tokens for the end-of-read review: words
     /// space-joined, with a blank line wherever the paragraph index advances so the
     /// original paragraph breaks read back as paragraphs. Markdown noise is already

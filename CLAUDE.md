@@ -39,6 +39,13 @@ xcodebuild -project Skim.xcodeproj -scheme Skim \
 `Skim.xcodeproj` is generated from `project.yml` and ignored. Edit
 `project.yml`, never the generated project.
 
+macOS app build:
+
+```sh
+xcodegen generate
+xcodebuild -project Skim.xcodeproj -scheme SkimMac build
+```
+
 For a physical-device feel pass, deploy only after core and Xcode builds are
 green:
 
@@ -84,6 +91,21 @@ SwiftUI and platform integration:
 
 The app target compiles `App/` and `Sources/SkimCore/` together, so app code uses
 core types without `import SkimCore`.
+
+### `MacApp`
+
+AppKit shell + SwiftUI surface for the macOS summon panel (`SkimMac` target,
+same compile-the-core-directly pattern):
+
+- `AppDelegate` owns the menu-bar item, global ⌥Space hotkey, Services
+  provider, and launch-at-login.
+- `SummonPanelController` owns the floating panel and all keyboard routing
+  (hold-space playback, flicks, capture, copy, theme).
+- `MacReaderViewModel` owns reading state, clipboard import with smart resume,
+  playback, and `SkimStore` persistence.
+- `MacReadingView` renders idle/ready/reading/paused/completed; `MacTheme`
+  mirrors the iPhone palettes; `CaptureFile` appends captured sentences to a
+  plain Markdown file.
 
 ## Behavioral constraints
 
