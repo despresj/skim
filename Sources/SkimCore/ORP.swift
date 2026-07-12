@@ -56,9 +56,15 @@ public enum ORP {
     /// Split `word` into the run before the pivot, the pivot letter, and the run
     /// after. An empty word yields three empties.
     public static func split(_ word: String) -> Pivot {
-        let chars = Array(word)
+        split(word, at: pivotIndex(for: word))
+    }
+
+    /// Split around an explicit pivot index (clamped); the shared body behind the
+    /// word and phrase splits.
+    private static func split(_ text: String, at index: Int) -> Pivot {
+        let chars = Array(text)
         guard !chars.isEmpty else { return Pivot(before: "", pivot: "", after: "") }
-        let p = pivotIndex(for: word)
+        let p = max(0, min(index, chars.count - 1))
         let before = String(chars[0..<p])
         let pivot = String(chars[p])
         let after = p + 1 < chars.count ? String(chars[(p + 1)...]) : ""

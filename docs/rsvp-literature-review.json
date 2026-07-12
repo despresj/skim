@@ -1,0 +1,1168 @@
+[
+  {
+    "id": "forster1970",
+    "type": "article-journal",
+    "title": "Visual perception of rapidly presented word sequences of varying complexity",
+    "author": [
+      {
+        "literal": "Kenneth I. Forster (Monash University)"
+      }
+    ],
+    "container-title": "Perception & Psychophysics",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=foundational-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          1970
+        ]
+      ]
+    },
+    "volume": "8",
+    "issue": "4",
+    "page": "215-221",
+    "DOI": "10.3758/BF03210208",
+    "URL": "https://link.springer.com/article/10.3758/BF03210208"
+  },
+  {
+    "id": "potter1969",
+    "type": "article-journal",
+    "title": "Recognition memory for a rapid sequence of pictures",
+    "author": [
+      {
+        "literal": "Mary C. Potter; Ellen I. Levy"
+      }
+    ],
+    "container-title": "Journal of Experimental Psychology",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=foundational-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          1969
+        ]
+      ]
+    },
+    "volume": "81",
+    "issue": "1",
+    "page": "10-15",
+    "DOI": "10.1037/h0027470",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/5812164/"
+  },
+  {
+    "id": "potter1984",
+    "type": "chapter",
+    "title": "Rapid serial visual presentation (RSVP): A method for studying language processing",
+    "author": [
+      {
+        "literal": "Mary C. Potter"
+      }
+    ],
+    "container-title": "In D. Kieras & M. Just (Eds.), New Methods in Reading Comprehension Research. Hillsdale, NJ: Erlbaum",
+    "note": "pub_type=book-or-chapter; evidence_strength=moderate; area=foundational-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          1984
+        ]
+      ]
+    },
+    "page": "91-118"
+  },
+  {
+    "id": "raymond1992",
+    "type": "article-journal",
+    "title": "Temporary suppression of visual processing in an RSVP task: An attentional blink?",
+    "author": [
+      {
+        "literal": "Jane E. Raymond; Kimron L. Shapiro; Karen M. Arnell"
+      }
+    ],
+    "container-title": "Journal of Experimental Psychology: Human Perception and Performance",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=foundational-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          1992
+        ]
+      ]
+    },
+    "volume": "18",
+    "issue": "3",
+    "page": "849-860",
+    "DOI": "10.1037/0096-1523.18.3.849",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/1500880/"
+  },
+  {
+    "id": "dux2009",
+    "type": "article-journal",
+    "title": "The attentional blink: A review of data and theory",
+    "author": [
+      {
+        "literal": "Paul E. Dux; René Marois"
+      }
+    ],
+    "container-title": "Attention, Perception, & Psychophysics",
+    "note": "pub_type=review-or-meta-analysis; evidence_strength=not-empirical; area=foundational-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          2009
+        ]
+      ]
+    },
+    "volume": "71",
+    "issue": "8",
+    "page": "1683-1700",
+    "DOI": "10.3758/APP.71.8.1683",
+    "URL": "https://link.springer.com/article/10.3758/APP.71.8.1683"
+  },
+  {
+    "id": "grassi2021",
+    "type": "article-journal",
+    "title": "Two replications of Raymond, Shapiro, and Arnell (1992), The Attentional Blink",
+    "author": [
+      {
+        "literal": "Massimo Grassi, C. Crotti, D. Giofrè, I. Boedker, E. Toffalini"
+      }
+    ],
+    "container-title": "Behavior Research Methods",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=foundational-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          2021
+        ]
+      ]
+    },
+    "volume": "53",
+    "issue": "2",
+    "page": "656-668",
+    "DOI": "10.3758/s13428-020-01457-6",
+    "URL": "https://link.springer.com/article/10.3758/s13428-020-01457-6"
+  },
+  {
+    "id": "rayner2016",
+    "type": "article-journal",
+    "title": "So Much to Read, So Little Time: How Do We Read, and Can Speed Reading Help?",
+    "author": [
+      {
+        "literal": "Keith Rayner, Elizabeth R. Schotter, Michael E. J. Masson, Mary C. Potter, Rebecca Treiman"
+      }
+    ],
+    "container-title": "Psychological Science in the Public Interest",
+    "note": "pub_type=review-or-meta-analysis; evidence_strength=not-empirical; area=rsvp-speed-comprehension",
+    "issued": {
+      "date-parts": [
+        [
+          2016
+        ]
+      ]
+    },
+    "volume": "17",
+    "issue": "1",
+    "page": "4-34",
+    "DOI": "10.1177/1529100615623267",
+    "URL": "https://journals.sagepub.com/doi/full/10.1177/1529100615623267"
+  },
+  {
+    "id": "benedetto2015",
+    "type": "article-journal",
+    "title": "Rapid serial visual presentation in reading: The case of Spritz",
+    "author": [
+      {
+        "literal": "Simone Benedetto, Andrea Carbone, Marco Pedrotti, Kevin Le Fevre, Linda Amel Yahia Bey, Thierry Baccino"
+      }
+    ],
+    "container-title": "Computers in Human Behavior",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=rsvp-speed-comprehension",
+    "issued": {
+      "date-parts": [
+        [
+          2015
+        ]
+      ]
+    },
+    "volume": "45",
+    "page": "352-358",
+    "DOI": "10.1016/j.chb.2014.12.043",
+    "URL": "https://www.sciencedirect.com/science/article/abs/pii/S0747563214007663"
+  },
+  {
+    "id": "acklin2017",
+    "type": "article-journal",
+    "title": "Modern Speed-Reading Apps Do Not Foster Reading Comprehension",
+    "author": [
+      {
+        "literal": "Dina Acklin, Megan H. Papesh"
+      }
+    ],
+    "container-title": "The American Journal of Psychology",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=rsvp-speed-comprehension",
+    "issued": {
+      "date-parts": [
+        [
+          2017
+        ]
+      ]
+    },
+    "volume": "130",
+    "issue": "2",
+    "page": "183-199",
+    "DOI": "10.5406/amerjpsyc.130.2.0183",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/29461715/"
+  },
+  {
+    "id": "nocera2018",
+    "type": "article-journal",
+    "title": "Rapid serial visual presentation: degradation of inferential reading comprehension as a function of speed",
+    "author": [
+      {
+        "literal": "Francesco Di Nocera, Orlando Ricciardi, James F. Juola (note: the candidate citation's \"Ottavia Ricciardi\" is incorrect; the paper lists Orlando Ricciardi, Sapienza University of Rome)"
+      }
+    ],
+    "container-title": "International Journal of Human Factors and Ergonomics (Inderscience)",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=rsvp-speed-comprehension",
+    "issued": {
+      "date-parts": [
+        [
+          2018
+        ]
+      ]
+    },
+    "volume": "5",
+    "issue": "4",
+    "page": "293-303",
+    "DOI": "10.1504/IJHFE.2018.096118",
+    "URL": "https://www.inderscienceonline.com/doi/abs/10.1504/IJHFE.2018.096118"
+  },
+  {
+    "id": "juola1982",
+    "type": "article-journal",
+    "title": "Visual search and reading of rapid serial presentations of letter strings, words, and text",
+    "author": [
+      {
+        "literal": "James F. Juola, Nicklas J. Ward, Timothy McNamara"
+      }
+    ],
+    "container-title": "Journal of Experimental Psychology: General",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=rsvp-speed-comprehension",
+    "issued": {
+      "date-parts": [
+        [
+          1982
+        ]
+      ]
+    },
+    "volume": "111",
+    "issue": "2",
+    "page": "208-227",
+    "DOI": "10.1037/0096-3445.111.2.208",
+    "URL": "https://doi.org/10.1037/0096-3445.111.2.208"
+  },
+  {
+    "id": "masson1983",
+    "type": "article-journal",
+    "title": "Conceptual processing of text during skimming and rapid sequential reading",
+    "author": [
+      {
+        "literal": "Michael E. J. Masson"
+      }
+    ],
+    "container-title": "Memory & Cognition",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=rsvp-speed-comprehension",
+    "issued": {
+      "date-parts": [
+        [
+          1983
+        ]
+      ]
+    },
+    "volume": "11",
+    "issue": "3",
+    "page": "262-274",
+    "DOI": "10.3758/BF03196973",
+    "URL": "https://link.springer.com/article/10.3758/BF03196973"
+  },
+  {
+    "id": "rayner1998",
+    "type": "article-journal",
+    "title": "Eye movements in reading and information processing: 20 years of research",
+    "author": [
+      {
+        "literal": "Rayner, K."
+      }
+    ],
+    "container-title": "Psychological Bulletin",
+    "note": "pub_type=review-or-meta-analysis; evidence_strength=not-empirical; area=eye-movements",
+    "issued": {
+      "date-parts": [
+        [
+          1998
+        ]
+      ]
+    },
+    "volume": "124",
+    "issue": "3",
+    "page": "372-422",
+    "DOI": "10.1037/0033-2909.124.3.372",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/9849112/"
+  },
+  {
+    "id": "rayner2009",
+    "type": "article-journal",
+    "title": "Eye movements and attention in reading, scene perception, and visual search (The 35th Sir Frederick Bartlett Lecture)",
+    "author": [
+      {
+        "literal": "Rayner, K."
+      }
+    ],
+    "container-title": "Quarterly Journal of Experimental Psychology",
+    "note": "pub_type=review-or-meta-analysis; evidence_strength=not-empirical; area=eye-movements",
+    "issued": {
+      "date-parts": [
+        [
+          2009
+        ]
+      ]
+    },
+    "volume": "62",
+    "issue": "8",
+    "page": "1457-1506",
+    "DOI": "10.1080/17470210902816461",
+    "URL": "https://journals.sagepub.com/doi/10.1080/17470210902816461"
+  },
+  {
+    "id": "mcconkie1975",
+    "type": "article-journal",
+    "title": "The span of the effective stimulus during a fixation in reading",
+    "author": [
+      {
+        "literal": "George W. McConkie, Keith Rayner"
+      }
+    ],
+    "container-title": "Perception & Psychophysics",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=eye-movements",
+    "issued": {
+      "date-parts": [
+        [
+          1975
+        ]
+      ]
+    },
+    "volume": "17",
+    "page": "578-586",
+    "DOI": "10.3758/BF03203972",
+    "URL": "https://link.springer.com/article/10.3758/BF03203972"
+  },
+  {
+    "id": "rayner1975",
+    "type": "article-journal",
+    "title": "The perceptual span and peripheral cues in reading",
+    "author": [
+      {
+        "literal": "Rayner, Keith"
+      }
+    ],
+    "container-title": "Cognitive Psychology",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=eye-movements",
+    "issued": {
+      "date-parts": [
+        [
+          1975
+        ]
+      ]
+    },
+    "volume": "7",
+    "issue": "1",
+    "page": "65-81",
+    "DOI": "10.1016/0010-0285(75)90005-5",
+    "URL": "https://www.sciencedirect.com/science/article/pii/0010028575900055"
+  },
+  {
+    "id": "rayner2011",
+    "type": "article-journal",
+    "title": "Eye Movements and Word Skipping During Reading: Effects of Word Length and Predictability",
+    "author": [
+      {
+        "literal": "Rayner, K., Slattery, T. J., Drieghe, D., & Liversedge, S. P."
+      }
+    ],
+    "container-title": "Journal of Experimental Psychology: Human Perception and Performance",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=eye-movements",
+    "issued": {
+      "date-parts": [
+        [
+          2011
+        ]
+      ]
+    },
+    "volume": "37",
+    "issue": "2",
+    "page": "514-528",
+    "DOI": "10.1037/a0020990",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3543826/"
+  },
+  {
+    "id": "rayner2010",
+    "type": "article-journal",
+    "title": "Eye movements, the perceptual span, and reading speed",
+    "author": [
+      {
+        "literal": "Keith Rayner, Timothy J. Slattery, Nathalie N. Bélanger"
+      }
+    ],
+    "container-title": "Psychonomic Bulletin & Review",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=eye-movements",
+    "issued": {
+      "date-parts": [
+        [
+          2010
+        ]
+      ]
+    },
+    "volume": "17",
+    "issue": "6",
+    "page": "834-839",
+    "DOI": "10.3758/PBR.17.6.834",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3075059/"
+  },
+  {
+    "id": "rayner1979",
+    "type": "article-journal",
+    "title": "Eye guidance in reading: Fixation locations within words",
+    "author": [
+      {
+        "literal": "Keith Rayner"
+      }
+    ],
+    "container-title": "Perception",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=orp-word-recognition",
+    "issued": {
+      "date-parts": [
+        [
+          1979
+        ]
+      ]
+    },
+    "volume": "8",
+    "issue": "1",
+    "page": "21-30",
+    "DOI": "10.1068/p080021",
+    "URL": "https://journals.sagepub.com/doi/10.1068/p080021"
+  },
+  {
+    "id": "oregan1992",
+    "type": "article-journal",
+    "title": "Optimal viewing position effect in word recognition: A challenge to current theory",
+    "author": [
+      {
+        "literal": "J. Kevin O'Regan; Arthur M. Jacobs"
+      }
+    ],
+    "container-title": "Journal of Experimental Psychology: Human Perception and Performance",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=orp-word-recognition",
+    "issued": {
+      "date-parts": [
+        [
+          1992
+        ]
+      ]
+    },
+    "volume": "18",
+    "issue": "1",
+    "page": "185-197",
+    "DOI": "10.1037/0096-1523.18.1.185",
+    "URL": "https://doi.org/10.1037/0096-1523.18.1.185"
+  },
+  {
+    "id": "nazir1992",
+    "type": "article-journal",
+    "title": "Letter visibility and word recognition: The optimal viewing position in printed words",
+    "author": [
+      {
+        "literal": "Tatjana A. Nazir; Dieter Heller; C. Sussmann"
+      }
+    ],
+    "container-title": "Perception & Psychophysics",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=orp-word-recognition",
+    "issued": {
+      "date-parts": [
+        [
+          1992
+        ]
+      ]
+    },
+    "volume": "52",
+    "issue": "3",
+    "page": "315-328",
+    "DOI": "10.3758/BF03209148",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/1408642/"
+  },
+  {
+    "id": "brysbaert2005",
+    "type": "article-journal",
+    "title": "Visual constraints in written word recognition: evidence from the optimal viewing-position effect",
+    "author": [
+      {
+        "literal": "Marc Brysbaert; Tatjana A. Nazir"
+      }
+    ],
+    "container-title": "Journal of Research in Reading",
+    "note": "pub_type=review-or-meta-analysis; evidence_strength=strong; area=orp-word-recognition",
+    "issued": {
+      "date-parts": [
+        [
+          2005
+        ]
+      ]
+    },
+    "volume": "28",
+    "issue": "3",
+    "page": "216-228",
+    "DOI": "10.1111/j.1467-9817.2005.00266.x",
+    "URL": "https://doi.org/10.1111/j.1467-9817.2005.00266.x"
+  },
+  {
+    "id": "kosch2020",
+    "type": "paper-conference",
+    "title": "One does not Simply RSVP: Mental Workload to Select Speed Reading Parameters using Electroencephalography",
+    "author": [
+      {
+        "literal": "Thomas Kosch; Albrecht Schmidt; Simon Thanheiser; Lewis L. Chuang"
+      }
+    ],
+    "container-title": "Proceedings of the 2020 CHI Conference on Human Factors in Computing Systems (CHI '20), Honolulu, HI, USA",
+    "note": "pub_type=peer-reviewed-conference; evidence_strength=moderate; area=orp-word-recognition",
+    "issued": {
+      "date-parts": [
+        [
+          2020
+        ]
+      ]
+    },
+    "page": "Paper 637, pp. 1-10 (article/paper number 637)",
+    "DOI": "10.1145/3313831.3376766",
+    "URL": "https://dl.acm.org/doi/10.1145/3313831.3376766"
+  },
+  {
+    "id": "pollatsek2008",
+    "type": "article-journal",
+    "title": "Immediate and Delayed Effects of Word Frequency and Word Length on Eye Movements in Reading: A Reversed Delayed Effect of Word Length",
+    "author": [
+      {
+        "literal": "Alexander Pollatsek, Barbara J. Juhasz, Erik D. Reichle, Debra Machacek, Keith Rayner"
+      }
+    ],
+    "container-title": "Journal of Experimental Psychology: Human Perception and Performance",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=timing-linguistics",
+    "issued": {
+      "date-parts": [
+        [
+          2008
+        ]
+      ]
+    },
+    "volume": "34",
+    "issue": "3",
+    "page": "726-750",
+    "DOI": "10.1037/0096-1523.34.3.726",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2715992/"
+  },
+  {
+    "id": "kliegl2006",
+    "type": "article-journal",
+    "title": "Tracking the Mind During Reading: The Influence of Past, Present, and Future Words on Fixation Durations",
+    "author": [
+      {
+        "literal": "Reinhold Kliegl, Antje Nuthmann, Ralf Engbert"
+      }
+    ],
+    "container-title": "Journal of Experimental Psychology: General",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=timing-linguistics",
+    "issued": {
+      "date-parts": [
+        [
+          2006
+        ]
+      ]
+    },
+    "volume": "135",
+    "issue": "1",
+    "page": "12-35",
+    "DOI": "10.1037/0096-3445.135.1.12",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/16478314/"
+  },
+  {
+    "id": "just1980",
+    "type": "article-journal",
+    "title": "A Theory of Reading: From Eye Fixations to Comprehension",
+    "author": [
+      {
+        "literal": "Marcel Adam Just, Patricia A. Carpenter"
+      }
+    ],
+    "container-title": "Psychological Review",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=timing-linguistics",
+    "issued": {
+      "date-parts": [
+        [
+          1980
+        ]
+      ]
+    },
+    "volume": "87",
+    "issue": "4",
+    "page": "329-354",
+    "DOI": "10.1037/0033-295X.87.4.329",
+    "URL": "https://eric.ed.gov/?id=EJ231275"
+  },
+  {
+    "id": "warren2009",
+    "type": "article-journal",
+    "title": "Investigating the causes of wrap-up effects: Evidence from eye movements and E-Z Reader",
+    "author": [
+      {
+        "literal": "Tessa Warren, Sarah J. White, Erik D. Reichle"
+      }
+    ],
+    "container-title": "Cognition",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=timing-linguistics",
+    "issued": {
+      "date-parts": [
+        [
+          2009
+        ]
+      ]
+    },
+    "volume": "111",
+    "issue": "1",
+    "page": "132-137",
+    "DOI": "10.1016/j.cognition.2008.12.011",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2682724/"
+  },
+  {
+    "id": "hirotani2006",
+    "type": "article-journal",
+    "title": "Punctuation and intonation effects on clause and sentence wrap-up: Evidence from eye movements",
+    "author": [
+      {
+        "literal": "Masako Hirotani, Lyn Frazier, Keith Rayner"
+      }
+    ],
+    "container-title": "Journal of Memory and Language",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=timing-linguistics",
+    "issued": {
+      "date-parts": [
+        [
+          2006
+        ]
+      ]
+    },
+    "volume": "54",
+    "issue": "3",
+    "page": "425-443",
+    "DOI": "10.1016/j.jml.2005.12.001",
+    "URL": "https://eric.ed.gov/?id=EJ731989"
+  },
+  {
+    "id": "fodor2002",
+    "type": "paper-conference",
+    "title": "Prosodic Disambiguation In Silent Reading",
+    "author": [
+      {
+        "literal": "Janet Dean Fodor (Graduate Center, City University of New York)"
+      }
+    ],
+    "container-title": "Proceedings of the North East Linguistic Society (NELS) 32, ed. M. Hirotani, GLSA Publications, Amherst",
+    "note": "pub_type=peer-reviewed-conference; evidence_strength=moderate; area=timing-linguistics",
+    "issued": {
+      "date-parts": [
+        [
+          2002
+        ]
+      ]
+    },
+    "volume": "32",
+    "page": "113-132",
+    "URL": "https://janetdeanfodor.wordpress.com/wp-content/uploads/2016/06/fodor-2002-prosodic-disambiguation-in-silent-reading.pdf"
+  },
+  {
+    "id": "cocklin1984",
+    "type": "article-journal",
+    "title": "Factors influencing readability of rapidly presented text segments",
+    "author": [
+      {
+        "literal": "Thomas G. Cocklin, Nicklas J. Ward, Hsuan-Chih Chen, James F. Juola"
+      }
+    ],
+    "container-title": "Memory & Cognition",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=phrase-adaptive-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          1984
+        ]
+      ]
+    },
+    "volume": "12",
+    "issue": "5",
+    "page": "431-442",
+    "DOI": "10.3758/BF03198304",
+    "URL": "https://link.springer.com/article/10.3758/BF03198304"
+  },
+  {
+    "id": "muter1988",
+    "type": "article-journal",
+    "title": "Reader-Controlled Computerized Presentation of Text",
+    "author": [
+      {
+        "literal": "Paul Muter, Richard S. Kruk, Mary Anne Buttigieg, T. Jin Kang"
+      }
+    ],
+    "container-title": "Human Factors: The Journal of the Human Factors and Ergonomics Society",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=phrase-adaptive-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          1988
+        ]
+      ]
+    },
+    "volume": "30",
+    "issue": "4",
+    "page": "473-486",
+    "DOI": "10.1177/001872088803000408",
+    "URL": "https://journals.sagepub.com/doi/10.1177/001872088803000408"
+  },
+  {
+    "id": "rahman1999",
+    "type": "article-journal",
+    "title": "Designing an Interface to Optimize Reading with Small Display Windows",
+    "author": [
+      {
+        "literal": "Tarjin Rahman; Paul Muter (University of Toronto)"
+      }
+    ],
+    "container-title": "Human Factors",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=phrase-adaptive-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          1999
+        ]
+      ]
+    },
+    "volume": "41",
+    "issue": "1",
+    "page": "106-117",
+    "DOI": "10.1518/001872099779577264",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/10354807/"
+  },
+  {
+    "id": "guo2017",
+    "type": "paper-conference",
+    "title": "SmartRSVP: Facilitating Attentive Speed Reading on Small Screen Wearable Devices",
+    "author": [
+      {
+        "literal": "Wei Guo, Jingtao Wang"
+      }
+    ],
+    "container-title": "Proceedings of the 2017 CHI Conference Extended Abstracts on Human Factors in Computing Systems (CHI EA '17), ACM",
+    "note": "pub_type=peer-reviewed-conference; evidence_strength=weak; area=phrase-adaptive-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          2017
+        ]
+      ]
+    },
+    "page": "1640-1647",
+    "DOI": "10.1145/3027063.3053176",
+    "URL": "https://dl.acm.org/doi/10.1145/3027063.3053176"
+  },
+  {
+    "id": "guo2018",
+    "type": "paper-conference",
+    "title": "Towards Attentive Speed Reading on Small Screen Wearable Devices",
+    "author": [
+      {
+        "literal": "Wei Guo (University of Pittsburgh), Jingtao Wang (Google Cloud AI; work partly conducted at University of Pittsburgh)"
+      }
+    ],
+    "container-title": "Proceedings of the 20th ACM International Conference on Multimodal Interaction (ICMI '18), October 16-20, 2018, Boulder, CO, USA. ACM. ISBN 978-1-4503-5692-3",
+    "note": "pub_type=peer-reviewed-conference; evidence_strength=moderate; area=phrase-adaptive-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          2018
+        ]
+      ]
+    },
+    "page": "10 pages (per ACM reference format in the paper; no page range visible)",
+    "DOI": "10.1145/3242969.3243009",
+    "URL": "https://dl.acm.org/doi/10.1145/3242969.3243009"
+  },
+  {
+    "id": "rubin1994",
+    "type": "article-journal",
+    "title": "Low vision reading with sequential word presentation",
+    "author": [
+      {
+        "literal": "G. S. Rubin, K. Turano"
+      }
+    ],
+    "container-title": "Vision Research",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=hci-populations",
+    "issued": {
+      "date-parts": [
+        [
+          1994
+        ]
+      ]
+    },
+    "volume": "34",
+    "issue": "13",
+    "page": "1723-1733",
+    "DOI": "10.1016/0042-6989(94)90129-5",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/7941378/"
+  },
+  {
+    "id": "dingler2016",
+    "type": "paper-conference",
+    "title": "RSVP on the go: implicit reading support on smart watches through eye tracking",
+    "author": [
+      {
+        "literal": "Tilman Dingler, Rufat Rzayev, Valentin Schwind, Niels Henze"
+      }
+    ],
+    "container-title": "Proceedings of the 2016 ACM International Symposium on Wearable Computers (ISWC '16), Heidelberg, Germany, ACM",
+    "note": "pub_type=peer-reviewed-conference; evidence_strength=weak; area=hci-populations",
+    "issued": {
+      "date-parts": [
+        [
+          2016
+        ]
+      ]
+    },
+    "page": "116-119",
+    "DOI": "10.1145/2971763.2971794",
+    "URL": "https://dl.acm.org/doi/10.1145/2971763.2971794"
+  },
+  {
+    "id": "moussaoui2025",
+    "type": "article-journal",
+    "title": "Reading without eye movements: Improving reading comprehension in young adults with attention-deficit/hyperactivity disorder (ADHD)",
+    "author": [
+      {
+        "literal": "Simar Moussaoui, Areem A. Siddiqi, Theodore C. K. Cheung, Matthias Niemeier"
+      }
+    ],
+    "container-title": "Journal of the International Neuropsychological Society (Cambridge University Press)",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=hci-populations",
+    "issued": {
+      "date-parts": [
+        [
+          2025
+        ]
+      ]
+    },
+    "volume": "31",
+    "issue": "9-10",
+    "page": "731-742",
+    "DOI": "10.1017/S1355617725101628",
+    "URL": "https://www.cambridge.org/core/journals/journal-of-the-international-neuropsychological-society/article/reading-without-eye-movements-improving-reading-comprehension-in-young-adults-with-attentiondeficithyperactivity-disorder-adhd/33851CEA7C1AC6193D088D4D5551ED3C"
+  },
+  {
+    "id": "schneps2013",
+    "type": "article-journal",
+    "title": "E-Readers Are More Effective than Paper for Some with Dyslexia",
+    "author": [
+      {
+        "literal": "Matthew H. Schneps, Jenny M. Thomson, Chen Chen, Gerhard Sonnert, Marc Pomplun"
+      }
+    ],
+    "container-title": "PLOS ONE",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=hci-populations",
+    "issued": {
+      "date-parts": [
+        [
+          2013
+        ]
+      ]
+    },
+    "volume": "8",
+    "issue": "9",
+    "page": "e75634",
+    "DOI": "10.1371/journal.pone.0075634",
+    "URL": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0075634"
+  },
+  {
+    "id": "boo2015",
+    "type": "article-journal",
+    "title": "The impact of Rapid Serial Visual Presentation (RSVP) on reading by nonnative speakers",
+    "author": [
+      {
+        "literal": "Zann Boo & Kathy Conklin (School of English, University of Nottingham)"
+      }
+    ],
+    "container-title": "Journal of Second Language Teaching and Research",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=weak; area=hci-populations",
+    "issued": {
+      "date-parts": [
+        [
+          2015
+        ]
+      ]
+    },
+    "volume": "4",
+    "issue": "1",
+    "page": "111-129",
+    "URL": "https://pops.lancashire.ac.uk/index.php/jsltr/article/download/334/137"
+  },
+  {
+    "id": "akthar2021",
+    "type": "article-journal",
+    "title": "A comparison of reading, in people with simulated and actual central vision loss, with static text, horizontally scrolling text, and rapid serial visual presentation",
+    "author": [
+      {
+        "literal": "Farah Akthar, Hannah Harvey, Ahalya Subramanian, Simon Liversedge, Robin Walker"
+      }
+    ],
+    "container-title": "Journal of Vision",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=hci-populations",
+    "issued": {
+      "date-parts": [
+        [
+          2021
+        ]
+      ]
+    },
+    "volume": "21",
+    "issue": "12",
+    "page": "Article 5, 1-24",
+    "DOI": "10.1167/jov.21.12.5",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8590178/"
+  },
+  {
+    "id": "consortium2025",
+    "type": "report",
+    "title": "Unicode Standard Annex #29: Unicode Text Segmentation",
+    "author": [
+      {
+        "literal": "Unicode Consortium (current editor: Josh Hadley)"
+      }
+    ],
+    "container-title": "Unicode Consortium (Unicode Standard Annex, part of the Unicode Standard)",
+    "note": "pub_type=standard; evidence_strength=not-empirical; area=technical-standards",
+    "issued": {
+      "date-parts": [
+        [
+          2025
+        ]
+      ]
+    },
+    "URL": "https://www.unicode.org/reports/tr29/"
+  },
+  {
+    "id": "strunk2006",
+    "type": "article-journal",
+    "title": "Unsupervised Multilingual Sentence Boundary Detection",
+    "author": [
+      {
+        "literal": "Tibor Kiss and Jan Strunk"
+      }
+    ],
+    "container-title": "Computational Linguistics",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=technical-standards",
+    "issued": {
+      "date-parts": [
+        [
+          2006
+        ]
+      ]
+    },
+    "volume": "32",
+    "issue": "4",
+    "page": "485-525",
+    "DOI": "10.1162/coli.2006.32.4.485",
+    "URL": "https://aclanthology.org/J06-4003/"
+  },
+  {
+    "id": "read2012",
+    "type": "paper-conference",
+    "title": "Sentence Boundary Detection: A Long Solved Problem?",
+    "author": [
+      {
+        "literal": "Jonathon Read, Rebecca Dridan, Stephan Oepen, Lars Jørgen Solberg"
+      }
+    ],
+    "container-title": "Proceedings of COLING 2012: Posters, Mumbai, India (The COLING 2012 Organizing Committee)",
+    "note": "pub_type=peer-reviewed-conference; evidence_strength=moderate; area=technical-standards",
+    "issued": {
+      "date-parts": [
+        [
+          2012
+        ]
+      ]
+    },
+    "page": "985-994",
+    "URL": "https://aclanthology.org/C12-2096/"
+  },
+  {
+    "id": "mielke2021",
+    "type": "article",
+    "title": "Between words and characters: A Brief History of Open-Vocabulary Modeling and Tokenization in NLP",
+    "author": [
+      {
+        "literal": "Sabrina J. Mielke, Zaid Alyafeai, Elizabeth Salesky, Colin Raffel, Manan Dey, Matthias Gallé, Arun Raja, Chenglei Si, Wilson Y. Lee, Benoît Sagot, Samson Tan"
+      }
+    ],
+    "container-title": "arXiv preprint arXiv:2112.10508 (BigScience Workshop Tokenization Working Group)",
+    "note": "pub_type=preprint; evidence_strength=not-empirical; area=technical-standards",
+    "issued": {
+      "date-parts": [
+        [
+          2021
+        ]
+      ]
+    },
+    "page": "15 pages (preprint)",
+    "DOI": "10.48550/arXiv.2112.10508",
+    "URL": "https://arxiv.org/abs/2112.10508"
+  },
+  {
+    "id": "editors2016",
+    "type": "report",
+    "title": "EPUB Canonical Fragment Identifiers 1.1",
+    "author": [
+      {
+        "literal": "Editors (per IDPF EPUB Working Group draft): Peter Sorotokin (Adobe), Garth Conboy (Google), Brady Duga (Google), John Rivlin (Google), Don Beaver (Apple), Kevin Ballard (Apple), Alastair Fettes (Apple), Daniel Weck (DAISY Consortium); maintained by W3C (originally IDPF)"
+      }
+    ],
+    "container-title": "W3C EPUB 3.3 specification suite (originally IDPF EPUB Working Group); also standardized as ISO/IEC 23736-6:2020 (Information technology — Digital publishing — EPUB 3.0.1 — Part 6: Canonical fragment identifiers)",
+    "note": "pub_type=standard; evidence_strength=not-empirical; area=technical-standards",
+    "issued": {
+      "date-parts": [
+        [
+          2016
+        ]
+      ]
+    },
+    "URL": "https://w3c.github.io/epub-specs/epub33/epubcfi/"
+  },
+  {
+    "id": "griffis2016",
+    "type": "paper-conference",
+    "title": "A Quantitative and Qualitative Evaluation of Sentence Boundary Detection for the Clinical Domain",
+    "author": [
+      {
+        "literal": "Denis Griffis, Chaitanya Shivade, Eric Fosler-Lussier, Albert M. Lai"
+      }
+    ],
+    "container-title": "AMIA Joint Summits on Translational Science Proceedings (AMIA CRI / Summit on Translational Bioinformatics 2016)",
+    "note": "pub_type=peer-reviewed-conference; evidence_strength=moderate; area=technical-standards",
+    "issued": {
+      "date-parts": [
+        [
+          2016
+        ]
+      ]
+    },
+    "volume": "2016",
+    "page": "88-97",
+    "URL": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5001746/"
+  },
+  {
+    "id": "castelhano2001",
+    "type": "article-journal",
+    "title": "Optimizing the reading of electronic text using rapid serial visual presentation",
+    "author": [
+      {
+        "literal": "Castelhano, M. S., & Muter, P."
+      }
+    ],
+    "container-title": "Behaviour & Information Technology",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=phrase-adaptive-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          2001
+        ]
+      ]
+    },
+    "volume": "20",
+    "issue": "4",
+    "page": "237-247",
+    "DOI": "10.1080/01449290110069400",
+    "URL": "https://www.tandfonline.com/doi/abs/10.1080/01449290110069400"
+  },
+  {
+    "id": "potter1980",
+    "type": "chapter",
+    "title": "Comprehension and memory in rapid sequential reading",
+    "author": [
+      {
+        "literal": "Potter, M. C., Kroll, J. F., & Harris, C."
+      }
+    ],
+    "container-title": "In R. Nickerson (Ed.), Attention and Performance VIII (pp. 395-418). Erlbaum",
+    "note": "pub_type=book-or-chapter; evidence_strength=moderate; area=foundational-rsvp",
+    "issued": {
+      "date-parts": [
+        [
+          1980
+        ]
+      ]
+    },
+    "page": "395-418",
+    "DOI": "10.4324/9781315802961-25",
+    "URL": "https://www.taylorfrancis.com/chapters/edit/10.4324/9781315802961-25/comprehension-memory-rapid-sequential-reading-mary-potter-judith-kroll-carol-harris"
+  },
+  {
+    "id": "rubin1992",
+    "type": "article-journal",
+    "title": "Reading without saccadic eye movements",
+    "author": [
+      {
+        "literal": "Rubin, G. S., & Turano, K."
+      }
+    ],
+    "container-title": "Vision Research",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=moderate; area=rsvp-speed-comprehension",
+    "issued": {
+      "date-parts": [
+        [
+          1992
+        ]
+      ]
+    },
+    "volume": "32",
+    "issue": "5",
+    "page": "895-902",
+    "DOI": "10.1016/0042-6989(92)90032-e",
+    "URL": "https://pubmed.ncbi.nlm.nih.gov/1604858/"
+  },
+  {
+    "id": "schotter2014",
+    "type": "article-journal",
+    "title": "Don't believe what you read (only once): Comprehension is supported by regressions during reading",
+    "author": [
+      {
+        "literal": "Schotter, E. R., Tran, R., & Rayner, K."
+      }
+    ],
+    "container-title": "Psychological Science",
+    "note": "pub_type=peer-reviewed-journal; evidence_strength=strong; area=eye-movements",
+    "issued": {
+      "date-parts": [
+        [
+          2014
+        ]
+      ]
+    },
+    "volume": "25",
+    "issue": "6",
+    "page": "1218-1226",
+    "DOI": "10.1177/0956797614531148",
+    "URL": "https://journals.sagepub.com/doi/10.1177/0956797614531148"
+  }
+]

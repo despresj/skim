@@ -44,6 +44,7 @@ struct SettingsView: View {
                         handRow
                         speedRow
                         cruiseRow
+                        phraseRow
                         themeRow
                         aiRow
                     }
@@ -165,6 +166,23 @@ struct SettingsView: View {
             Toggle("", isOn: Binding(
                 get: { viewModel.startInCruise },
                 set: { viewModel.startInCruise = $0 }
+            ))
+            .labelsHidden()
+            .tint(Color.readingAccent)
+        }
+    }
+
+    // MARK: Phrase reading
+
+    /// Optional display grouping: unstressed little words ride with the word they
+    /// lean on. Off by default; flipping it re-groups a read in place, so the
+    /// setting can be *felt* immediately — the honest preview is the reader itself.
+    private var phraseRow: some View {
+        SettingRow(title: "Phrase reading",
+                   subtitle: "Little words arrive with the word they lean on — “of the world” as one calm beat. Same pace, same progress.") {
+            Toggle("", isOn: Binding(
+                get: { viewModel.phraseReading },
+                set: { viewModel.phraseReading = $0 }
             ))
             .labelsHidden()
             .tint(Color.readingAccent)

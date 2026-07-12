@@ -30,16 +30,21 @@ to the reader without adding configuration or performance anxiety?
    word anchor plus pipeline identity, add version-safe restoration, and pass the
    physical-device interruption matrix. Preserve the shipped idle-timer and
    background pause/save behavior.
-2. **Wire text cleanup into imports.** Run the shipped cleanup engine after
-   Markdown stripping and before tokenization, then verify real pasted content.
-3. **Ship phrase reading.** Deterministic phrase chunking is specified in
-   [`phrase-chunking-spec.md`](phrase-chunking-spec.md) and implemented in core
-   with word-range bookkeeping. Remaining: phrase-aware pivot and rendering,
-   word-ordinal progress and persistence migration, and adoption in the reader
-   and exporters as one deployable change.
+2. **Wire text cleanup into imports.** ✅ Shipped 2026-07-11: both import paths
+   (iPhone and Mac) now run Markdown stripping, then the cleanup engine, then
+   tokenization; the cleaned text is what's stored and resumed. Remaining: verify
+   real pasted content on device.
+3. **Ship phrase reading.** ✅ Shipped 2026-07-11 as an *opt-in* toggle on iPhone
+   (off by default; see the updated note in
+   [`phrase-chunking-spec.md`](phrase-chunking-spec.md)). Display-only grouping
+   over the canonical word stream: identical total time, word-based progress and
+   persistence untouched, exporters stay word-mode. The default-on decision waits
+   for the word-vs-phrase comparison in the literature review's experiment E2.
 4. **Validate the feel on iPhone.** Test news, email, fiction, and code-adjacent
    text on a physical device; tune rhythm and phrase fallback without adding
-   user-facing knobs.
+   user-facing knobs. Now also covers: phrase-mode feel, the high-band boundary
+   pause floors, and sentence-start re-entry on resume (all shipped 2026-07-11,
+   all pending the device pass).
 
 ## Next — teach and expand the instrument
 

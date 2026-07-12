@@ -87,7 +87,8 @@ public struct ExportTimeline: Sendable {
 
         var cursor = 0.0
         for token in tokens {
-            let d = Pacing.secondsPerToken(wpm: Double(wpm), multiplier: token.delayMultiplier)
+            let d = Pacing.secondsPerToken(wpm: Double(wpm), multiplier: token.delayMultiplier,
+                                           boundary: token.boundary)
             starts.append(cursor)
             durations.append(d)
             cursor += d

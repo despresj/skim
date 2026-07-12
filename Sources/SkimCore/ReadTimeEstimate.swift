@@ -12,7 +12,8 @@ public enum ReadTimeEstimate {
     /// own paced duration. Zero for an empty stream.
     public static func seconds(tokens: [ReadingToken], wpm: Int) -> Double {
         tokens.reduce(0.0) {
-            $0 + Pacing.secondsPerToken(wpm: Double(wpm), multiplier: $1.delayMultiplier)
+            $0 + Pacing.secondsPerToken(wpm: Double(wpm), multiplier: $1.delayMultiplier,
+                                        boundary: $1.boundary)
         }
     }
 
@@ -25,7 +26,8 @@ public enum ReadTimeEstimate {
     public static func remainingSeconds(tokens: [ReadingToken], from index: Int, wpm: Int) -> Double {
         let start = max(0, min(index, tokens.count))
         return tokens[start...].reduce(0.0) {
-            $0 + Pacing.secondsPerToken(wpm: Double(wpm), multiplier: $1.delayMultiplier)
+            $0 + Pacing.secondsPerToken(wpm: Double(wpm), multiplier: $1.delayMultiplier,
+                                        boundary: $1.boundary)
         }
     }
 

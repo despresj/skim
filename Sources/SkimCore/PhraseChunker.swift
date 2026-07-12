@@ -55,37 +55,14 @@ public enum PhraseChunker {
     // The frozen leader vocabulary: unstressed closed-class words that lead
     // into the content word they modify. Matched against the token's core
     // (openers/closers stripped, lowercased). Every entry is purely
-    // alphabetic, so every leader is also phrase-eligible.
-    static let leaders: Set<String> = [
-        // articles and determiners
-        "a", "an", "the", "this", "these", "those", "each", "every", "some",
-        "any", "no", "all", "both",
-        // conjunctions and subordinators
-        "and", "or", "but", "nor", "so", "yet", "if", "as", "than", "that",
-        "because", "while", "when", "where", "though", "once", "until", "unless",
-        // prepositions
-        "of", "in", "on", "at", "to", "by", "for", "with", "from", "into",
-        "onto", "over", "under", "about", "above", "below", "across", "after",
-        "before", "behind", "between", "beyond", "during", "through", "toward",
-        "towards", "upon", "within", "without", "near", "off", "out", "up",
-        "down", "per", "via",
-        // pronouns and possessives
-        "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us",
-        "them", "my", "your", "his", "its", "our", "their",
-        // auxiliaries and negation
-        "am", "is", "are", "was", "were", "be", "been", "being", "do", "does",
-        "did", "has", "have", "had", "will", "would", "shall", "should", "can",
-        "could", "may", "might", "must", "not",
-        // interrogatives, locatives, and connectives
-        "there", "here", "then", "who", "whom", "whose", "which", "what", "how", "why",
-    ]
+    // alphabetic, so every leader is also phrase-eligible. Lives in
+    // `EnglishProfile` so the tokenizer's annotations and the chunker can
+    // never disagree about the vocabulary.
+    static let leaders: Set<String> = EnglishProfile.leaders
 
     // Code/URL symbols that mark a word as hostile to grouping; dense or
     // code-like input degrades locally to word units.
-    private static let hostileSymbols: Set<Character> = [
-        "/", "\\", "_", "=", "+", "*", "#", "@", "&", "%", "$", "^", "~",
-        "|", "<", ">", "`",
-    ]
+    private static let hostileSymbols: Set<Character> = EnglishProfile.hostileSymbols
 
     /// Groups `tokens` (as produced by `Tokenizer.tokenize`) into phrases.
     /// The output partitions the input contiguously and in order.
@@ -127,15 +104,27 @@ public enum PhraseChunker {
         return phrases
     }
 
+    /// Inverse of `wordRange` bookkeeping: for each word index, the index of the
+    /// phrase that contains it — so word-based seeks (scrub, flick, resume) can
+    /// align onto their display unit. Empty for an empty stream.
+    public static func wordToPhraseMap(_ phrases: [PhraseToken], wordCount: Int) -> [Int] {
+        guard wordCount > 0 else { return [] }
+        var map = [Int](repeating: 0, count: wordCount)
+        for (p, phrase) in phrases.enumerated() {
+            for w in phrase.wordRange where w < wordCount { map[w] = p }
+        }
+        return map
+    }
+
     /// Whether the word's core — surrounding openers/closers stripped, then
     /// lowercased — is a leader. Any other remaining punctuation (a trailing
     /// comma, an internal apostrophe) defeats the match.
     static func isLeader(_ word: String) -> Bool {
         var chars = Array(word)
-        while let first = chars.first, Tokenizer.openers.contains(first) || Tokenizer.closers.contains(first) {
+        while let first = chars.first, EnglishProfile.openers.contains(first) || EnglishProfile.closers.contains(first) {
             chars.removeFirst()
         }
-        while let last = chars.last, Tokenizer.openers.contains(last) || Tokenizer.closers.contains(last) {
+        while let last = chars.last, EnglishProfile.openers.contains(last) || EnglishProfile.closers.contains(last) {
             chars.removeLast()
         }
         return leaders.contains(String(chars).lowercased())

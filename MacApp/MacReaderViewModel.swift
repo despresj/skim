@@ -22,6 +22,9 @@ struct TransientNote: Equatable {
 final class MacReaderViewModel: ObservableObject {
     @Published private(set) var state: ReaderState = .idle
     @Published private(set) var tokens: [ReadingToken] = []
+    /// UTF-16 word-start offsets into the canonical text, by token index — the
+    /// durable half of the resume position (survives re-segmentation).
+    private var anchors: [Int] = []
     @Published private(set) var index = 0
     /// The user's chosen speed — the ramp may briefly run below it.
     @Published private(set) var band: SpeedBand
@@ -125,7 +128,9 @@ final class MacReaderViewModel: ObservableObject {
     }
 
     private func importSanitized(_ sanitized: String) {
-        let cleaned = TextCleanup.clean(sanitized).text
+        // Markdown stripping precedes cleanup (docs/text-cleanup-spec.md): cleanup
+        // first would rewrite a markdown link's URL and orphan its label.
+        let cleaned = TextCleanup.clean(Markdown.strip(sanitized)).text
         let hash = TextHash.of(cleaned)
 
         // Same text as the loaded session: leave everything exactly where it is.
@@ -157,21 +162,36 @@ final class MacReaderViewModel: ObservableObject {
     /// visible, glide armed), finished or fresh ones park ready at the top.
     func load(item: ReadItem) {
         stopPlayback()
-        let toks = Tokenizer.tokenize(item.body)
+        let result = Ledger.tokenize(item.body)
+        let toks = result.readingTokens
         guard !toks.isEmpty else { return }
 
         currentItem = item
         tokens = toks
+        anchors = result.anchors
         band = SpeedBand.nearest(to: item.lastWpm)
         liveBand = band
 
-        let resumable = item.status == .active && item.lastTokenIndex > 0
-        index = resumable ? min(item.lastTokenIndex, toks.count - 1) : 0
+        // A position saved by a different segmentation version resumes by its
+        // character offset (the durable anchor), not by its stale token index.
+        let savedIndex: Int
+        if item.tokenizerVersion != Ledger.segmentationVersion, item.lastCharOffset >= 0 {
+            savedIndex = PositionReconciler.tokenIndex(nearestTo: item.lastCharOffset, anchors: result.anchors)
+        } else {
+            savedIndex = item.lastTokenIndex
+        }
+        let resumable = item.status == .active && savedIndex > 0
+        // A resume across summons lands at the start of the saved *sentence* —
+        // re-entry begins where the mind was, not mid-thought — with the soft
+        // landing ease pre-armed for the first hold. The sentence landing already
+        // rewinds, so the pause-driven 3-word back-step is not applied on top.
+        index = resumable
+            ? SentenceNavigation.replayTarget(tokens: toks, from: min(savedIndex, toks.count - 1))
+            : 0
         state = resumable ? .paused : .ready
-        // A resume across summons is always a "real" pause, so the glide's
-        // back-step and soft landing apply.
-        pauseBegan = resumable ? .distantPast : nil
-        glide = nil
+        pauseBegan = nil
+        glide = resumable ? ResumeGlide.landing() : nil
+        glideStep = 0
         ramp = nil
     }
 
@@ -228,7 +248,8 @@ final class MacReaderViewModel: ObservableObject {
         guard tokens.indices.contains(index) else { return 0.05 }
         let effective = effectiveBand()
         if liveBand != effective { liveBand = effective }
-        var seconds = Pacing.secondsPerToken(band: effective, multiplier: tokens[index].delayMultiplier)
+        var seconds = Pacing.secondsPerToken(band: effective, multiplier: tokens[index].delayMultiplier,
+                                             boundary: tokens[index].boundary)
         if let glide { seconds *= glide.multiplier(atToken: glideStep) }
         return seconds
     }
@@ -414,6 +435,8 @@ final class MacReaderViewModel: ObservableObject {
             tokenIndex: index,
             wpm: band.wpm,
             readingHand: "right",
+            charOffset: index < anchors.count ? anchors[index] : -1,
+            tokenizerVersion: Ledger.segmentationVersion,
             updatedAt: Date()
         )
     }

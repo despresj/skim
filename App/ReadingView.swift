@@ -396,12 +396,20 @@ struct ReadingView: View {
 
     private func topContent(height: CGFloat, width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            PivotWord(word: viewModel.currentToken?.text ?? "",
+            PivotWord(word: viewModel.currentDisplayText ?? "",
                       anchorX: pivotAnchorX,
                       containerWidth: width,
-                      warmth: viewModel.speedWarmth)
-                // Hold the baseline steady; no per-word animation/jitter.
-                .animation(nil, value: viewModel.currentIndex)
+                      warmth: viewModel.speedWarmth,
+                      contentWordLength: viewModel.currentDisplayContentLength)
+                // Unit changes: word mode keeps its hard cut (at word cadence a
+                // fade would smear), but phrase units hold long enough that the
+                // cut reads as a flash — so they arrive on a breath-short
+                // crossfade instead. Reduce Motion keeps the hard cut everywhere.
+                .id(viewModel.currentIndex)
+                .transition(.opacity)
+                .animation(viewModel.phraseReading && !reduceMotion
+                           ? .easeOut(duration: 0.08) : nil,
+                           value: viewModel.currentIndex)
                 // The paragraph breath: the word clears for a beat at a paragraph
                 // break, so the new paragraph opens on a fresh inhale.
                 .opacity(viewModel.paragraphBreath ? 0 : 1)
@@ -1268,6 +1276,12 @@ private struct PivotWord: View {
     /// Speed warmth (0…1): the focal ORP letter heats from calm vermillion toward a
     /// hotter orange as pace climbs — soft when slow, more energized when fast.
     var warmth: Double = 0
+    /// Character count of a phrase's content word (its final member). When set,
+    /// the unit renders with phrase ink: leaders recede slightly, the content
+    /// word carries full ink, and no single letter is accented — the emphasis is
+    /// the meaning word itself, so the thread doesn't hop between arbitrary
+    /// letters. `nil` renders word mode exactly as before.
+    var contentWordLength: Int? = nil
 
     // Large, rounded, and solidly weighted for a crisp, high-contrast focal word
     // that never thins out or shimmers. `baseSize` is the everyday size; long words
@@ -1285,12 +1299,11 @@ private struct PivotWord: View {
         let size = CGFloat(fit.fontSize)
 
         HStack(spacing: 0) {
-            Text(parts.before).foregroundStyle(Color.readingForeground)
-            Text(parts.pivot)
-                .foregroundStyle(Color.readingPivot(warmth: warmth))
+            segmentText(parts.before, from: 0)
+            segmentText(parts.pivot, from: parts.before.count, isPivot: true)
                 // The pivot's own center is the alignment point everything pins to.
                 .alignmentGuide(.pivotCenter) { $0[HorizontalAlignment.center] }
-            Text(parts.after).foregroundStyle(Color.readingForeground)
+            segmentText(parts.after, from: parts.before.count + parts.pivot.count)
         }
         .font(.system(size: size, weight: .semibold))
         .tracking(tracking)
@@ -1309,6 +1322,33 @@ private struct PivotWord: View {
         // ascent it lost, inside a fixed-height box, so smaller words don't ride up.
         .padding(.top, baselineDrop(for: size))
         .frame(height: lineHeight(baseSize), alignment: .top)
+    }
+
+    /// Ink for one run of the display unit. Word mode: foreground ink with the
+    /// accent pivot letter, exactly as always. Phrase mode (`contentWordLength`
+    /// set): characters before the content word recede to 70% ink and the content
+    /// word carries full ink — emphasis by de-emphasis, the same legibility-tier
+    /// idea the paused Threadline uses. `offset` is the run's starting character
+    /// position within the whole unit, so a run that straddles the leader/content
+    /// boundary splits its ink mid-run.
+    private func segmentText(_ s: String, from offset: Int, isPivot: Bool = false) -> Text {
+        guard let contentWordLength else {
+            return Text(s).foregroundStyle(
+                isPivot ? Color.readingPivot(warmth: warmth) : Color.readingForeground)
+        }
+        let contentStart = max(0, word.count - contentWordLength)
+        let chars = Array(s)
+        let splitLocal = max(0, min(chars.count, contentStart - offset))
+        var t = Text(verbatim: "")
+        if splitLocal > 0 {
+            t = t + Text(String(chars[0..<splitLocal]))
+                .foregroundStyle(Color.readingForeground.opacity(0.7))
+        }
+        if splitLocal < chars.count {
+            t = t + Text(String(chars[splitLocal...]))
+                .foregroundStyle(Color.readingForeground)
+        }
+        return t
     }
 
     /// Measure the three runs at base size and solve for the size + shift that keeps

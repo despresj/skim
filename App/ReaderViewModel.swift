@@ -9,6 +9,13 @@ import UIKit
 @Observable
 final class ReaderViewModel {
     private(set) var tokens: [ReadingToken] = []
+    /// UTF-16 word-start offsets into the canonical text, by token index — the
+    /// durable half of the resume position (survives re-segmentation).
+    private var anchors: [Int] = []
+    /// Display grouping for phrase reading; empty when the option is off. The
+    /// word stream stays the canonical model — these only shape what's shown.
+    private var phrases: [PhraseToken] = []
+    private var phraseOfWord: [Int] = []
     private(set) var currentIndex = 0
     private(set) var state: ReaderState = .idle {
         // The one choke point every transition flows through — pause, background
@@ -82,6 +89,22 @@ final class ReaderViewModel {
     /// default is to wait for the thumb.
     var startInCruise: Bool = UserDefaults.standard.bool(forKey: "skim.startInCruise") {
         didSet { UserDefaults.standard.set(startInCruise, forKey: "skim.startInCruise") }
+    }
+
+    /// Phrase reading: little function words ride with the word they lean on —
+    /// *of the world*, *and then* — so meaning arrives together instead of one
+    /// beat at a time. Display-only: the word stream stays canonical (counts,
+    /// progress, persistence, exports unchanged) and each phrase holds the screen
+    /// for exactly the time its words would have taken in sequence. Numbers,
+    /// code, and anything dense fall back to single words on their own. Persisted;
+    /// off by default. Toggling mid-read re-groups instantly.
+    var phraseReading: Bool = UserDefaults.standard.bool(forKey: "skim.phraseReading") {
+        didSet {
+            guard phraseReading != oldValue else { return }
+            UserDefaults.standard.set(phraseReading, forKey: "skim.phraseReading")
+            rebuildPhrases()
+            alignToPhraseStart()
+        }
     }
 
     /// The selected color theme. Persisted, and mirrored into `SkimTheme.current`
@@ -365,7 +388,9 @@ final class ReaderViewModel {
     /// WPM. Returns `nil` for empty/whitespace text so the caller can hide the
     /// label rather than show "0:00".
     func readTimeEstimate(forText text: String) -> String? {
-        let tokens = Tokenizer.tokenize(text)
+        // Estimate what will actually be read: the same strip-then-clean pipeline
+        // the import runs.
+        let tokens = Tokenizer.tokenize(TextCleanup.clean(Markdown.strip(text)).text)
         guard !tokens.isEmpty else { return nil }
         return ReadTimeEstimate.compact(
             ReadTimeEstimate.seconds(tokens: tokens, wpm: defaultCruisingWpm))
@@ -558,8 +583,18 @@ final class ReaderViewModel {
     /// `source` notes where the text came from (manual paste, file, deep link, …).
     func load(_ text: String, source: ReadSource = .manual, sourcePath: String? = nil) {
         cancelPlayback()
-        loadedText = text
-        tokens = Tokenizer.tokenize(text)
+        // The import pipeline from docs/text-cleanup-spec.md: Markdown stripping,
+        // then cleanup — zero-widths and debris lines out, bracket citations
+        // dropped, inline URLs collapsed to [link], soft wraps repaired — then
+        // tokenization, so pasted articles stream without potholes. The cleaned
+        // text is what's stored and resumed. (Order matters: cleanup before
+        // stripping would rewrite a markdown link's URL and orphan its label.)
+        let cleaned = TextCleanup.clean(Markdown.strip(text)).text
+        loadedText = cleaned
+        let result = Ledger.tokenize(cleaned)
+        tokens = result.readingTokens
+        anchors = result.anchors
+        rebuildPhrases()
         currentIndex = 0
         state = tokens.isEmpty ? .idle : .ready
         gentleStartEligible = !tokens.isEmpty
@@ -569,7 +604,7 @@ final class ReaderViewModel {
         // A parked manual read shows the user's chosen cruising band. Once a fresh
         // hands-free start begins, `startFreshCruise` installs the opening floor.
         if source == .manual { band = defaultCruisingBand }
-        recordLoadedRead(text, source: source, sourcePath: sourcePath)
+        recordLoadedRead(cleaned, source: source, sourcePath: sourcePath)
         // Honor the "start in cruise" preference for manual loads with the same
         // gentle start as imports. An empty load stays idle.
         if source == .manual, startInCruise, state == .ready {
@@ -667,6 +702,9 @@ final class ReaderViewModel {
         // The read stays on disk (resumable); we just let go of it here.
         saveProgress()
         tokens = []
+        anchors = []
+        phrases = []
+        phraseOfWord = []
         loadedText = nil
         currentIndex = 0
         currentReadId = nil
@@ -801,6 +839,9 @@ final class ReaderViewModel {
         guard isScrubbing else { return }
         isScrubbing = false
         scrubQuarter = -1
+        // A scrub lands on a word; open its display unit from the top so phrase
+        // mode never resumes mid-phrase.
+        alignToPhraseStart()
         // The cursor moved — persist the new spot whether or not we resume.
         saveProgress()
         guard scrubWasPlaying else { return }
@@ -1030,8 +1071,10 @@ final class ReaderViewModel {
     /// checkpoint. A cheap single-row UPDATE; a no-op without a record or store.
     private func saveProgress() {
         guard let store, let id = currentReadId, !tokens.isEmpty else { return }
+        let charOffset = currentIndex < anchors.count ? anchors[currentIndex] : -1
         try? store.updatePosition(id: id, tokenIndex: currentIndex, wpm: persistedWpm,
-                                  readingHand: handString, updatedAt: Date())
+                                  readingHand: handString, charOffset: charOffset,
+                                  tokenizerVersion: Ledger.segmentationVersion, updatedAt: Date())
     }
 
     /// The "no fresh clipboard" entry decision: offer the most recent resumable
@@ -1070,18 +1113,37 @@ final class ReaderViewModel {
     /// duplicates). A no-op if the body has gone empty.
     func resume(_ item: ReadItem) {
         cancelPlayback()
-        let toks = Tokenizer.tokenize(item.body)
+        let result = Ledger.tokenize(item.body)
+        let toks = result.readingTokens
         guard !toks.isEmpty else { return }
         pendingResume = nil
         hasPendingClipboard = false
         canReturnToReads = false
         loadedText = item.body
         tokens = toks
+        anchors = result.anchors
+        rebuildPhrases()
         currentReadId = item.id
+        // A position saved by a different segmentation version resumes by its
+        // character offset (the durable anchor), not by its stale token index.
+        let savedIndex: Int
+        if item.tokenizerVersion != Ledger.segmentationVersion, item.lastCharOffset >= 0 {
+            savedIndex = PositionReconciler.tokenIndex(nearestTo: item.lastCharOffset, anchors: result.anchors)
+        } else {
+            savedIndex = item.lastTokenIndex
+        }
         let finished = item.status == .completed || item.completedAt != nil
-            || item.lastTokenIndex >= toks.count - 1
-        // Finished reads reopen at the top; unfinished resume from their saved spot.
-        currentIndex = finished ? 0 : min(max(0, item.lastTokenIndex), toks.count - 1)
+            || savedIndex >= toks.count - 1
+        // Finished reads reopen at the top. Unfinished ones land at the start of
+        // the saved *sentence*, not the raw cursor — re-entry begins where the
+        // mind was, not mid-thought — and glide in on the soft landing ease.
+        if finished {
+            currentIndex = 0
+        } else {
+            let cursor = min(max(0, savedIndex), toks.count - 1)
+            currentIndex = SentenceNavigation.replayTarget(tokens: toks, from: cursor)
+            beginGlide(ResumeGlide.landing())
+        }
         gentleStartEligible = finished
         band = SpeedBand(wpm: item.lastWpm)
         isLeftHanded = (item.readingHand == "left")
@@ -1175,6 +1237,7 @@ final class ReaderViewModel {
         if !repositioned, !tokens.isEmpty {
             currentIndex = ReadingNavigation.jumpTarget(
                 from: currentIndex, by: -glide.backStep, count: tokens.count)
+            alignToPhraseStart()
         }
         beginGlide(glide)
     }
@@ -1195,6 +1258,80 @@ final class ReaderViewModel {
         return m
     }
 
+    // MARK: Phrase display grouping
+
+    /// Regroup the current token stream into phrases (or clear the grouping when
+    /// the option is off). Cheap enough to run on every load/resume/toggle.
+    private func rebuildPhrases() {
+        phrasePacingCache = nil
+        guard phraseReading, !tokens.isEmpty else {
+            phrases = []
+            phraseOfWord = []
+            return
+        }
+        phrases = PhraseChunker.chunk(tokens)
+        phraseOfWord = PhraseChunker.wordToPhraseMap(phrases, wordCount: tokens.count)
+    }
+
+    /// Index of the phrase containing the cursor, when phrase reading is on.
+    private var currentPhraseIndex: Int? {
+        guard phraseReading, phraseOfWord.indices.contains(currentIndex), !phrases.isEmpty else { return nil }
+        return phraseOfWord[currentIndex]
+    }
+
+    /// The phrase containing the cursor, when phrase reading is on.
+    private var currentPhrase: PhraseToken? {
+        currentPhraseIndex.map { phrases[$0] }
+    }
+
+    /// Pull the cursor back to the start of its containing phrase, so a word-level
+    /// seek (scrub, glide back-step, mode toggle) begins a display unit cleanly.
+    /// Sentence starts are always phrase starts, so flicks are inherently aligned.
+    private func alignToPhraseStart() {
+        guard let phrase = currentPhrase else { return }
+        currentIndex = phrase.wordRange.lowerBound
+    }
+
+    /// What the reading surface shows right now: the containing phrase in phrase
+    /// mode, otherwise the word itself.
+    var currentDisplayText: String? {
+        currentPhrase?.text ?? currentToken?.text
+    }
+
+    /// Character count of the display unit's content word (its last member), when
+    /// the unit is a multi-word phrase — the view mutes the leaders and gives the
+    /// content word full ink. `nil` for single words, which render as word mode.
+    var currentDisplayContentLength: Int? {
+        guard let phrase = currentPhrase, phrase.wordRange.count > 1 else { return nil }
+        return tokens[phrase.wordRange.upperBound - 1].text.count
+    }
+
+    /// Cached sentence-honest phrase durations for one sentence at one speed —
+    /// invalidated when the cursor enters a new sentence or the band moves.
+    private var phrasePacingCache: (range: Range<Int>, wpm: Double, durations: [Double])?
+
+    /// Display seconds for a phrase: `PhrasePacing`'s sentence-honest rhythm —
+    /// lone words rise to a minimum hold funded by the sentence's longer phrases,
+    /// and every sentence still takes exactly its word-mode time, so progress and
+    /// the WPM label stay truthful.
+    private func phraseDisplaySeconds(_ phraseIndex: Int) -> Double {
+        let wpm = band.rawValue
+        let sentence = phrases[phraseIndex].sentenceIndex
+        var lo = phraseIndex
+        while lo > 0, phrases[lo - 1].sentenceIndex == sentence { lo -= 1 }
+        var hi = phraseIndex + 1
+        while hi < phrases.count, phrases[hi].sentenceIndex == sentence { hi += 1 }
+        let range = lo..<hi
+
+        if phrasePacingCache?.range != range || phrasePacingCache?.wpm != wpm {
+            phrasePacingCache = (range, wpm,
+                                 PhrasePacing.sentenceDurations(phrases[range], tokens: tokens, wpm: wpm))
+        }
+        return phrasePacingCache?.durations[phraseIndex - range.lowerBound]
+            ?? PhrasePacing.sentenceDurations(phrases[phraseIndex..<(phraseIndex + 1)],
+                                              tokens: tokens, wpm: wpm).first ?? 0
+    }
+
     // MARK: Playback loop
 
     private func startPlayback() {
@@ -1202,14 +1339,22 @@ final class ReaderViewModel {
         playbackTask = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
                 guard let token = self.currentToken else { self.finish(); return }
-                let seconds = Pacing.secondsPerToken(band: self.band, multiplier: token.delayMultiplier)
-                    * self.nextGlideMultiplier()
+                // The display unit is one word, or the containing phrase when
+                // phrase reading is on — every sentence takes the same total
+                // time either way.
+                let phraseIdx = self.currentPhraseIndex
+                let unitEnd = phraseIdx.map { self.phrases[$0].wordRange.upperBound - 1 }
+                    ?? self.currentIndex
+                let unitSeconds = phraseIdx.map { self.phraseDisplaySeconds($0) }
+                    ?? Pacing.secondsPerToken(band: self.band, multiplier: token.delayMultiplier,
+                                              boundary: token.boundary)
+                let seconds = unitSeconds * self.nextGlideMultiplier()
                 try? await Task.sleep(for: .seconds(seconds))
                 if Task.isCancelled { return }
                 // The breath: when the next word opens a new paragraph, hold the
                 // canvas clear for a beat so the break is felt, not just timed
                 // (the paragraph delay multiplier alone reads as a long word).
-                let nextIndex = self.currentIndex + 1
+                let nextIndex = unitEnd + 1
                 if self.tokens.indices.contains(nextIndex),
                    self.tokens[nextIndex].paragraphIndex != token.paragraphIndex {
                     self.paragraphBreath = true
@@ -1217,17 +1362,23 @@ final class ReaderViewModel {
                     self.paragraphBreath = false
                     if Task.isCancelled { return }
                 }
-                self.advance()
+                self.advance(past: unitEnd)
             }
         }
     }
 
-    private func advance() {
-        if currentIndex < tokens.count - 1 {
-            currentIndex += 1
+    private func advance() { advance(past: currentIndex) }
+
+    /// Step to the word after `unitEnd` (the last word of the display unit just
+    /// shown), or finish when the unit closed the text.
+    private func advance(past unitEnd: Int) {
+        if unitEnd < tokens.count - 1 {
+            let next = unitEnd + 1
             // Periodic checkpoint (~every 50 words ≈ 5–8s while cruising) so a crash
             // or force-quit mid-read never loses more than a few seconds of position.
-            if currentIndex % 50 == 0 { saveProgress() }
+            let checkpoint = next / 50 != currentIndex / 50
+            currentIndex = next
+            if checkpoint { saveProgress() }
         } else {
             finish()
         }

@@ -95,6 +95,12 @@ public struct ReadItem: Identifiable, Equatable, Sendable {
     /// "right" / "left" — the hand the read was last driven with.
     public var readingHand: String
     public var status: ReadStatus
+    /// `Ledger.segmentationVersion` that produced `lastTokenIndex`. 0 = saved
+    /// before versioning existed; treat the index as best-effort.
+    public var tokenizerVersion: Int
+    /// UTF-16 start offset of the last word in the canonical text, or -1 when
+    /// unknown. The durable half of the position: survives re-segmentation.
+    public var lastCharOffset: Int
 
     public init(
         id: String = UUID().uuidString,
@@ -110,7 +116,9 @@ public struct ReadItem: Identifiable, Equatable, Sendable {
         lastTokenIndex: Int = 0,
         lastWpm: Int = 400,
         readingHand: String = "right",
-        status: ReadStatus = .active
+        status: ReadStatus = .active,
+        tokenizerVersion: Int = 0,
+        lastCharOffset: Int = -1
     ) {
         self.id = id
         self.title = title
@@ -126,6 +134,8 @@ public struct ReadItem: Identifiable, Equatable, Sendable {
         self.lastWpm = lastWpm
         self.readingHand = readingHand
         self.status = status
+        self.tokenizerVersion = tokenizerVersion
+        self.lastCharOffset = lastCharOffset
     }
 
     /// A short, stable title from the body's first words — what shows in recents.
@@ -217,10 +227,13 @@ public final class SkimStore {
             last_token_index INTEGER NOT NULL DEFAULT 0,
             last_wpm INTEGER NOT NULL DEFAULT 400,
             reading_hand TEXT NOT NULL DEFAULT 'right',
-            status TEXT NOT NULL DEFAULT 'active'
+            status TEXT NOT NULL DEFAULT 'active',
+            tokenizer_version INTEGER NOT NULL DEFAULT 0,
+            last_char_offset INTEGER NOT NULL DEFAULT -1
         );
         """)
         try exec("CREATE INDEX IF NOT EXISTS idx_read_items_updated ON read_items(updated_at DESC);")
+        try ensureReadItemPositionColumns()
 
         try exec("""
         CREATE TABLE IF NOT EXISTS improvement_ideas (
@@ -287,6 +300,24 @@ public final class SkimStore {
             FOREIGN KEY(question_id) REFERENCES comprehension_questions(id) ON DELETE CASCADE
         );
         """)
+    }
+
+    /// Additive migration for databases created before position durability
+    /// (docs/tokenizer-v2-proposal.md §5): older files lack the two position
+    /// columns, and `CREATE TABLE IF NOT EXISTS` never alters an existing table.
+    /// Legacy rows keep their defaults (version 0 = pre-versioning, offset -1 =
+    /// unknown), which resume logic treats as "trust the stored token index".
+    private func ensureReadItemPositionColumns() throws {
+        var existing = Set<String>()
+        try query("PRAGMA table_info(read_items);", bind: { _ in }, each: { stmt in
+            if let name = Self.columnText(stmt, 1) { existing.insert(name) }
+        })
+        if !existing.contains("tokenizer_version") {
+            try exec("ALTER TABLE read_items ADD COLUMN tokenizer_version INTEGER NOT NULL DEFAULT 0;")
+        }
+        if !existing.contains("last_char_offset") {
+            try exec("ALTER TABLE read_items ADD COLUMN last_char_offset INTEGER NOT NULL DEFAULT -1;")
+        }
     }
 
     // MARK: Ideas
@@ -374,8 +405,8 @@ public final class SkimStore {
         INSERT INTO read_items
           (id, title, body, source, source_path, text_hash, word_count,
            created_at, updated_at, completed_at, last_token_index, last_wpm,
-           reading_hand, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           reading_hand, status, tokenizer_version, last_char_offset)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           body = excluded.body,
@@ -388,7 +419,9 @@ public final class SkimStore {
           last_token_index = excluded.last_token_index,
           last_wpm = excluded.last_wpm,
           reading_hand = excluded.reading_hand,
-          status = excluded.status;
+          status = excluded.status,
+          tokenizer_version = excluded.tokenizer_version,
+          last_char_offset = excluded.last_char_offset;
         """
         try run(sql) { stmt in
             bindText(stmt, 1, item.id)
@@ -405,6 +438,8 @@ public final class SkimStore {
             bindInt(stmt, 12, item.lastWpm)
             bindText(stmt, 13, item.readingHand)
             bindText(stmt, 14, item.status.rawValue)
+            bindInt(stmt, 15, item.tokenizerVersion)
+            bindInt(stmt, 16, item.lastCharOffset)
         }
     }
 
@@ -416,19 +451,24 @@ public final class SkimStore {
         tokenIndex: Int,
         wpm: Int,
         readingHand: String,
+        charOffset: Int,
+        tokenizerVersion: Int,
         updatedAt: Date
     ) throws {
         let sql = """
         UPDATE read_items
-        SET last_token_index = ?, last_wpm = ?, reading_hand = ?, updated_at = ?
+        SET last_token_index = ?, last_wpm = ?, reading_hand = ?,
+            last_char_offset = ?, tokenizer_version = ?, updated_at = ?
         WHERE id = ?;
         """
         try run(sql) { stmt in
             bindInt(stmt, 1, tokenIndex)
             bindInt(stmt, 2, wpm)
             bindText(stmt, 3, readingHand)
-            bindText(stmt, 4, iso.string(from: updatedAt))
-            bindText(stmt, 5, id)
+            bindInt(stmt, 4, charOffset)
+            bindInt(stmt, 5, tokenizerVersion)
+            bindText(stmt, 6, iso.string(from: updatedAt))
+            bindText(stmt, 7, id)
         }
     }
 
@@ -485,7 +525,7 @@ public final class SkimStore {
     private let readItemSelect = """
     SELECT id, title, body, source, source_path, text_hash, word_count,
            created_at, updated_at, completed_at, last_token_index, last_wpm,
-           reading_hand, status
+           reading_hand, status, tokenizer_version, last_char_offset
     FROM read_items
     """
 
@@ -510,7 +550,9 @@ public final class SkimStore {
             lastTokenIndex: Int(sqlite3_column_int64(stmt, 10)),
             lastWpm: Int(sqlite3_column_int64(stmt, 11)),
             readingHand: columnText(stmt, 12) ?? "right",
-            status: ReadStatus(rawValue: columnText(stmt, 13) ?? "active") ?? .active
+            status: ReadStatus(rawValue: columnText(stmt, 13) ?? "active") ?? .active,
+            tokenizerVersion: Int(sqlite3_column_int64(stmt, 14)),
+            lastCharOffset: Int(sqlite3_column_int64(stmt, 15))
         )
     }
 

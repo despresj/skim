@@ -760,7 +760,8 @@ do {
     expectEqual(try store.readItem(id: "r2")?.source, ReadSource.file, "source enum round-trips")
 
     // Advancing r1's position bumps updated_at, so it floats to the top of recents.
-    try store.updatePosition(id: "r1", tokenIndex: 2, wpm: 500, readingHand: "left", updatedAt: t2)
+    try store.updatePosition(id: "r1", tokenIndex: 2, wpm: 500, readingHand: "left",
+                             charOffset: -1, tokenizerVersion: 0, updatedAt: t2)
     let r1 = try store.readItem(id: "r1")
     expectEqual(r1?.lastTokenIndex, 2, "position update persists token index")
     expectEqual(r1?.lastWpm, 500, "position update persists wpm")
@@ -889,32 +890,34 @@ expectEqual(ExportSpec.formatted(-5), "0:00", "negative clamps to 0:00")
 print("ExportTimeline — pacing-driven video layout")
 do {
     // Four words at 600 wpm = 0.1s each (multiplier 1.0), except the last word,
-    // which is the paragraph end and earns the 2.8× breath -> 0.28s. The export
-    // honors the real reader's rhythm exactly.
+    // which is the paragraph end: 2.8× would be 0.28s, but at this speed the
+    // paragraph pause floor (0.40s) holds — the export breathes exactly like the
+    // live reader.
     let tokens = Tokenizer.tokenize("alpha beta gamma delta")
     let tl = ExportTimeline(tokens: tokens, wpm: 600, titleDuration: 0, endDuration: 1.8)
-    expectClose(tl.tokenDurations, [0.1, 0.1, 0.1, 0.28], "plain words hold 60/wpm; the paragraph-final word gets the 2.8× breath")
+    expectClose(tl.tokenDurations, [0.1, 0.1, 0.1, 0.4], "plain words hold 60/wpm; the paragraph-final word floors at 0.40s")
     expectClose(tl.tokenStarts, [0.0, 0.1, 0.2, 0.3], "token starts are the running sum")
-    expectClose(tl.readingDuration, 0.58, "reading length is the sum of token durations")
-    expectClose(tl.totalDuration, 0.58 + 1.8, "no title -> reading + end card only")
-    // Frame math: 2.38s at 30fps = 71.4 -> 71 frames.
-    expectEqual(tl.totalFrames, 71, "totalFrames rounds totalDuration * fps")
-    expectEqual(tl.visualChangeFrames, [0, 3, 6, 10, 18],
+    expectClose(tl.readingDuration, 0.7, "reading length is the sum of token durations")
+    expectClose(tl.totalDuration, 0.7 + 1.8, "no title -> reading + end card only")
+    // Frame math: 2.5s at 30fps = 75 frames.
+    expectEqual(tl.totalFrames, 75, "totalFrames rounds totalDuration * fps")
+    expectEqual(tl.visualChangeFrames, [0, 3, 6, 10, 22],
                 "MP4 samples only the first frame of each word and the end card")
     expect(tl.visualChangeFrames.count < tl.totalFrames,
            "change-only sampling removes duplicate hold frames")
 }
 do {
-    // Pacing honors the real tokenizer rhythm: a period doubles the breath.
+    // Pacing honors the real tokenizer rhythm: a period doubles the breath, and
+    // at 600 wpm the sentence floor (0.28s) outbids the raw 2.0× (0.2s).
     let tokens = Tokenizer.tokenize("alpha beta. gamma delta")
     let tl = ExportTimeline(tokens: tokens, wpm: 600, titleDuration: 1.8, endDuration: 1.8)
-    expectClose(tl.tokenDurations[1], 0.2, "sentence-ending word gets the 2.0× pause")
+    expectClose(tl.tokenDurations[1], 0.28, "sentence-ending word floors at 0.28s")
     expectClose(tl.readingStart, 1.8, "reading section starts after the title card")
     // Absolute-time phase lookup across all three sections.
     expectEqual(tl.phase(atTime: 0.5), .title, "early time lands on the title card")
     expectEqual(tl.phase(atTime: 1.8), .reading(tokenIndex: 0), "reading begins exactly at titleDuration")
-    // rt = 0.25s into reading: durations 0.1, 0.2, 0.1, 0.1 -> starts 0, 0.1, 0.3, 0.4.
-    // 0.25 falls in token 1's window [0.1, 0.3).
+    // rt = 0.25s into reading: durations 0.1, 0.28, 0.1, 0.4 -> starts 0, 0.1, 0.38, 0.48.
+    // 0.25 falls in token 1's window [0.1, 0.38).
     expectEqual(tl.phase(atTime: 1.8 + 0.25), .reading(tokenIndex: 1), "mid-reading resolves the active token")
     expectEqual(tl.phase(atTime: 999), .end, "past the end -> end card")
     expectEqual(tl.phase(atFrame: tl.visualChangeFrames[0]), .title,
@@ -1126,11 +1129,20 @@ do {
            "paced estimate exceeds the flat word-count estimate (trailing paragraph pause)")
     expectEqual(ReadTimeEstimate.seconds(tokens: [], wpm: 400), 0, "empty stream → 0s")
 
-    // Speed scales the estimate inversely — a faster cruising speed ⇒ shorter time.
-    let slow = ReadTimeEstimate.seconds(tokens: tokens, wpm: 300)
-    let fast = ReadTimeEstimate.seconds(tokens: tokens, wpm: 600)
+    // Speed scales the estimate inversely — a faster cruising speed ⇒ shorter
+    // time. At ≤400 WPM the boundary floors are inert, so halving is exact.
+    let slow = ReadTimeEstimate.seconds(tokens: tokens, wpm: 200)
+    let fast = ReadTimeEstimate.seconds(tokens: tokens, wpm: 400)
     expect(slow > fast, "lower WPM yields a longer estimate")
-    expectClose(slow, fast * 2, "halving WPM doubles the estimate")
+    expectClose(slow, fast * 2, "halving WPM doubles the estimate (floors inert ≤400)")
+
+    // Above 400 WPM the boundary floors hold pauses open, so the estimate stays
+    // honest about playback: doubling 300 → 600 saves less than half, because
+    // the paragraph-final pause floors at 0.40s instead of shrinking.
+    let s300 = ReadTimeEstimate.seconds(tokens: tokens, wpm: 300)
+    let s600 = ReadTimeEstimate.seconds(tokens: tokens, wpm: 600)
+    expect(s300 < s600 * 2, "floors make the fast estimate longer than pure halving")
+    expectClose(s600, 3 * 0.1 + 0.4, "600 WPM estimate includes the floored paragraph pause")
 
     // End-to-end convenience path tokenizes then estimates.
     expectClose(ReadTimeEstimate.seconds(text: "the quick brown fox", wpm: 400), paced,
@@ -1643,6 +1655,410 @@ do {
         if once != twice { idempotent = false }
     }
     expect(idempotent, "clean(clean(x)) == clean(x) for every fixture")
+}
+
+// MARK: - Ledger tokenizer (v2 pipeline, docs/tokenizer-v2-proposal.md)
+
+/// First field-level difference between two token arrays, or nil when identical
+/// (ignoring `id`, which is random by design in v1).
+@MainActor
+func firstTokenMismatch(_ got: [ReadingToken], _ want: [ReadingToken]) -> String? {
+    if got.count != want.count { return "count \(got.count) vs \(want.count)" }
+    for (g, w) in zip(got, want) {
+        if g.text != w.text || g.delayMultiplier != w.delayMultiplier
+            || g.sentenceIndex != w.sentenceIndex || g.paragraphIndex != w.paragraphIndex
+            || g.tokenIndex != w.tokenIndex || g.boundary != w.boundary {
+            return "token \(w.tokenIndex) '\(w.text)': got (mult \(g.delayMultiplier), s\(g.sentenceIndex), p\(g.paragraphIndex), \(g.boundary)) want (mult \(w.delayMultiplier), s\(w.sentenceIndex), p\(w.paragraphIndex), \(w.boundary))"
+        }
+    }
+    return nil
+}
+
+/// Hand-picked texts covering every boundary rule, abbreviation class, number
+/// shape, closer/opener combination, markdown mark, and whitespace pattern the
+/// tokenizer spec calls out.
+let ledgerCorpus: [String] = [
+    "the quick brown fox",
+    "  spaced\t\tout   words  ",
+    "",
+    "   \n  \n",
+    "first, second; third: fourth",
+    "One sentence. Two sentences! Three? Done.",
+    "Dr. Smith met Mrs. Jones at 3 p.m. Yes.",
+    "See fig. 4 and vol. 2, ch. 3 for details.",
+    "It rained etc. The picnic ended.",
+    "It rained etc. so we left early.",
+    "Born Jan. 3, shipped Feb. 14. Signed.",
+    "J. R. R. Tolkien lived in the U.K. and wrote U.S.A. stories.",
+    "Wait... what? Hmm… ok then... Fine.",
+    "He said \"stop.\" Then he left.",
+    "(really!) [sure?] {fine.} \"done,\" she said.",
+    "“Curly quotes,” he said. ‘Single ones.’ «Guillemets.»",
+    "pi is 3.14. The next sentence starts.",
+    "version 3.14.2 shipped with 1,000,000 users and 100000 downloads at 12.5% growth",
+    "Wait—really now – yes, state-of-the-art dash-work",
+    "don't can't won't o'clock 'quoted'",
+    "First paragraph.\n\nSecond paragraph here.\n\n\n\nThird one.",
+    "no terminal punctuation paragraph\n\nanother one",
+    "line one\nline two continues the paragraph\n\nnew paragraph",
+    "crlf line one\r\ncrlf line two\r\n\r\nnext paragraph",
+    "# Heading\n\nSome **bold** and *italic* and `code` and [link](https://example.com) text.\n\n- item one\n- item two",
+    "```\ncode block. stays! verbatim?\n```\nafter the fence.",
+    "extraordinarily incomprehensible antidisestablishmentarianism",
+    "a I x",
+    "café — naïve résumé. Done.",
+    "🎉 party 👍🏽 emoji 🎉🎉 stress. New sentence.",
+    "日本語 テスト words mixed in. Latin resumes.",
+    "trailing closers everywhere.\")]} next",
+    "e.g. lowercase then e.g. Uppercase follows.",
+    "No. 5 is a title use. no. still counts.",
+    "ends mid-clause,\n\nthen a paragraph",
+    "…", "...", "\"", "((", "a.", "A.",
+]
+
+@MainActor
+func fuzzTexts(count: Int, seed: UInt64) -> [String] {
+    var rng = SeededRNG(seed: seed)
+    let prefixes = ["", "", "", "", "\"", "'", "(", "“", "‘", "[", "(\"", "{"]
+    let cores = [
+        "the", "cat", "extraordinary", "Dr", "dr", "mrs", "etc", "e.g", "i.e",
+        "U.S.A", "J", "K.L", "3.14", "3.14.2", "1,000,000", "100000", "12.5%",
+        "state-of-the-art", "Wait—really", "now–then", "don't", "hello", "WORLD",
+        "Ok", "naïve", "café", "counterintuitive", "a", "I", "jan", "No", "vol",
+        "pp", "x2", "…", "🎉", "👍🏽", "日本語", "snake_case", "#tag", "**bold**",
+        "`code`", "a—", "—b",
+    ]
+    let suffixes = [
+        "", "", "", "", ".", ",", "!", "?", ";", ":", "...", "..", "….",
+        "…", ".\"", "!)", "?\"", ".”", ",\"", ".'", ".)", "—", "-", ".}",
+    ]
+    let seps = [" ", " ", " ", " ", "  ", "\t", "\n", " \n ", "\n\n", "\n \n", "\n\n\n"]
+
+    var texts: [String] = []
+    for _ in 0..<count {
+        let n = Int.random(in: 1...60, using: &rng)
+        var parts: [String] = []
+        for _ in 0..<n {
+            parts.append(prefixes.randomElement(using: &rng)!
+                + cores.randomElement(using: &rng)!
+                + suffixes.randomElement(using: &rng)!)
+            parts.append(seps.randomElement(using: &rng)!)
+        }
+        texts.append(parts.joined())
+    }
+    return texts
+}
+
+let ledgerFuzz = fuzzTexts(count: 300, seed: 0xC0FFEE)
+
+print("\nLedger tokenizer")
+do {
+    // The core equivalence oracle: the ledger pipeline must reproduce the frozen
+    // v1 reference field-for-field on the hand-picked corpus.
+    var mismatch: String?
+    for text in ledgerCorpus {
+        if let m = firstTokenMismatch(Ledger.tokenize(text).readingTokens, ReferenceTokenizerV1.tokenize(text)) {
+            mismatch = "corpus \(String(text.prefix(28)).debugDescription): \(m)"
+            break
+        }
+    }
+    expect(mismatch == nil, "ledger == frozen v1 reference across corpus\(mismatch.map { "  [\($0)]" } ?? "")")
+}
+do {
+    var mismatch: String?
+    for text in ledgerFuzz {
+        if let m = firstTokenMismatch(Ledger.tokenize(text).readingTokens, ReferenceTokenizerV1.tokenize(text)) {
+            mismatch = "fuzz \(String(text.prefix(40)).debugDescription): \(m)"
+            break
+        }
+    }
+    expect(mismatch == nil, "ledger == frozen v1 reference across 300 seeded fuzz texts\(mismatch.map { "  [\($0)]" } ?? "")")
+}
+do {
+    // The public API pin: `Tokenizer.tokenize` must keep matching the frozen
+    // reference through (and after) the internal swap to the ledger.
+    var mismatch: String?
+    for text in ledgerCorpus + ledgerFuzz {
+        if let m = firstTokenMismatch(Tokenizer.tokenize(text), ReferenceTokenizerV1.tokenize(text)) {
+            mismatch = m
+            break
+        }
+    }
+    expect(mismatch == nil, "Tokenizer.tokenize == frozen v1 reference (corpus + fuzz)\(mismatch.map { "  [\($0)]" } ?? "")")
+}
+do {
+    // Source anchoring: every token's UTF-16 range must slice its exact text out
+    // of the canonical string, and anchors must be strictly increasing.
+    var failuresHere: [String] = []
+    var checked = 0
+    for text in ledgerCorpus + ledgerFuzz {
+        let result = Ledger.tokenize(text)
+        let ns = result.canonical.text as NSString
+        var lastStart = -1
+        for token in result.tokens {
+            checked += 1
+            let r = token.word.sourceRange
+            guard r.lowerBound >= 0, r.upperBound <= ns.length, r.lowerBound > lastStart else {
+                failuresHere.append("bad range \(r) for '\(token.word.text)'")
+                break
+            }
+            lastStart = r.lowerBound
+            let slice = ns.substring(with: NSRange(location: r.lowerBound, length: r.count))
+            if slice != token.word.text {
+                failuresHere.append("range slice '\(slice)' != token '\(token.word.text)'")
+                break
+            }
+        }
+        if result.anchors != result.tokens.map({ $0.word.sourceRange.lowerBound }) {
+            failuresHere.append("anchors array diverges from token ranges")
+        }
+        if !failuresHere.isEmpty { break }
+    }
+    expect(failuresHere.isEmpty && checked > 1000,
+           "source ranges slice canonical text exactly (\(checked) tokens)\(failuresHere.first.map { "  [\($0)]" } ?? "")")
+}
+do {
+    // Pace cues: the v1 policy over cues must reproduce the projected multiplier.
+    var bad: String?
+    var checked = 0
+    for text in ledgerCorpus + ledgerFuzz {
+        let result = Ledger.tokenize(text)
+        for (token, projected) in zip(result.tokens, result.readingTokens) {
+            checked += 1
+            if PacePolicyV1.multiplier(token.cues) != projected.delayMultiplier {
+                bad = "'\(token.word.text)': cues \(PacePolicyV1.multiplier(token.cues)) vs projected \(projected.delayMultiplier)"
+                break
+            }
+        }
+        if bad != nil { break }
+    }
+    expect(bad == nil && checked > 1000, "PacePolicyV1(cues) == projected delayMultiplier (\(checked) tokens)\(bad.map { "  [\($0)]" } ?? "")")
+}
+do {
+    expectEqual(Ledger.segmentationVersion, 1, "segmentation version is declared and 1")
+}
+
+print("\nBoundary pause floors")
+do {
+    // At and below 400 WPM every product equals the plain multiplier math — the
+    // tuned everyday feel is untouched (sentence 2.0×0.15 = 0.30 ≥ 0.28 floor, etc.).
+    expectClose(Pacing.secondsPerToken(wpm: 400, multiplier: 2.0, boundary: .sentence), 0.30, "400 WPM sentence unchanged")
+    expectClose(Pacing.secondsPerToken(wpm: 400, multiplier: 2.8, boundary: .paragraph), 0.42, "400 WPM paragraph unchanged")
+    expectClose(Pacing.secondsPerToken(wpm: 300, multiplier: 1.4, boundary: .clause), 0.28, "300 WPM clause unchanged")
+    expectClose(Pacing.secondsPerToken(wpm: 300, multiplier: 1.0, boundary: .none), 0.2, "plain word unchanged")
+    // At high bands the boundary pauses stop shrinking: absolute floors keep the
+    // rhythm linguistic (attentional-blink recovery needs ~90ms+ of closure; a
+    // 2.0× sentence pause at 1000 WPM is only 120ms total).
+    expectClose(Pacing.secondsPerToken(wpm: 1000, multiplier: 2.0, boundary: .sentence), 0.28, "1000 WPM sentence floors at 0.28s")
+    expectClose(Pacing.secondsPerToken(wpm: 1000, multiplier: 2.8, boundary: .paragraph), 0.40, "1000 WPM paragraph floors at 0.40s")
+    expectClose(Pacing.secondsPerToken(wpm: 1000, multiplier: 1.4, boundary: .clause), 0.18, "1000 WPM clause floors at 0.18s")
+    // Ellipsis rides the clause boundary with a 2.0 multiplier: floored the same way.
+    expectClose(Pacing.secondsPerToken(wpm: 1000, multiplier: 2.0, boundary: .clause), 0.18, "1000 WPM ellipsis-clause floors at 0.18s")
+    // Words that end no boundary never floor — only pauses are protected.
+    expectClose(Pacing.secondsPerToken(wpm: 1000, multiplier: 1.15, boundary: .none), 0.069, "1000 WPM long word unfloored")
+    expectClose(Pacing.secondsPerToken(wpm: 0, multiplier: 2.0, boundary: .sentence), 0.0, "zero WPM still guarded")
+    expectClose(Pacing.secondsPerToken(band: SpeedBand(wpm: 1000), multiplier: 2.0, boundary: .sentence), 0.28, "band overload floors too")
+}
+
+print("\nPhrase mode invariants")
+do {
+    // The word -> phrase map inverts wordRange bookkeeping: every word index maps
+    // to the phrase that contains it, so the reader can align any word-based
+    // seek (scrub, flick, resume) onto its display unit.
+    let tokens = Tokenizer.tokenize("of the world, and then some more.\n\nA fresh paragraph here.")
+    let phrases = PhraseChunker.chunk(tokens)
+    let map = PhraseChunker.wordToPhraseMap(phrases, wordCount: tokens.count)
+    expectEqual(map.count, tokens.count, "map covers every word")
+    var coherent = true
+    for (w, p) in map.enumerated() {
+        guard phrases.indices.contains(p), phrases[p].wordRange.contains(w) else { coherent = false; break }
+    }
+    expect(coherent, "every word maps to the phrase whose wordRange contains it")
+    expectEqual(PhraseChunker.wordToPhraseMap([], wordCount: 0), [], "empty stream -> empty map")
+}
+do {
+    // Invariant the reading surface leans on: a sentence start is always a phrase
+    // start (a boundary stops phrase extension), so sentence replay lands cleanly
+    // on a phrase in phrase mode.
+    var ok = true
+    for text in ledgerCorpus {
+        let tokens = Tokenizer.tokenize(text)
+        let phrases = PhraseChunker.chunk(tokens)
+        let starts = Set(phrases.map { $0.wordRange.lowerBound })
+        for (i, t) in tokens.enumerated() where i > 0 && tokens[i - 1].boundary != Boundary.none {
+            if !starts.contains(t.tokenIndex) { ok = false }
+        }
+        if !starts.isEmpty && !starts.contains(0) { ok = false }
+    }
+    expect(ok, "every boundary-following word opens a phrase (sentence starts are phrase starts)")
+}
+
+print("\nPhrasePacing — sentence-honest rhythm redistribution")
+do {
+    // A sentence that mixes 3-word phrases with a lone content word:
+    // "It was one | of the best | days | of the year."
+    let tokens = Tokenizer.tokenize("It was one of the best days of the year. Cat naps. More short bits here.")
+    let phrases = PhraseChunker.chunk(tokens)
+    let wpm = 400.0
+    let base = 60.0 / wpm
+    let durations = PhrasePacing.durations(phrases: phrases, tokens: tokens, wpm: wpm)
+    expectEqual(durations.count, phrases.count, "one duration per phrase")
+    expect(durations.allSatisfy { $0 > 0 }, "all durations positive")
+
+    func natural(_ phrase: PhraseToken) -> Double {
+        phrase.wordRange.reduce(0.0) {
+            $0 + Pacing.secondsPerToken(wpm: wpm, multiplier: tokens[$1].delayMultiplier,
+                                        boundary: tokens[$1].boundary)
+        }
+    }
+
+    // 1) Sentence honesty: within every sentence, the redistributed sum equals
+    //    the word-mode sum exactly — progress, estimates, and the WPM label all
+    //    stay truthful at sentence granularity.
+    var sums: [Int: (got: Double, want: Double)] = [:]
+    for (k, phrase) in phrases.enumerated() {
+        var e = sums[phrase.sentenceIndex] ?? (0, 0)
+        e.got += durations[k]
+        e.want += natural(phrase)
+        sums[phrase.sentenceIndex] = e
+    }
+    expect(sums.values.allSatisfy { abs($0.got - $0.want) < 1e-9 },
+           "every sentence's total time equals word mode exactly")
+
+    // 2) Lone words between phrases stop flashing: any 1-word unit in a sentence
+    //    with donor capacity holds for at least the minimum (1.4× base).
+    let minHold = PhrasePacing.minimumHoldFactor * base
+    var flashFixed = true
+    for (k, phrase) in phrases.enumerated()
+    where phrase.wordRange.count == 1 && natural(phrase) < minHold {
+        let group = phrases.enumerated().filter { $0.element.sentenceIndex == phrase.sentenceIndex }
+        let hasDonor = group.contains { $0.element.wordRange.count > 1 }
+        if hasDonor && durations[k] + 1e-9 < minHold { flashFixed = false }
+    }
+    expect(flashFixed, "lone words reach the minimum hold when a phrase can fund them")
+
+    // 3) Donors stay comfortable: a multi-word phrase never gives up more than
+    //    30% of its natural time, and never holds shorter than its own final
+    //    (boundary-carrying) word would have held alone.
+    var donorsSafe = true
+    for (k, phrase) in phrases.enumerated() where phrase.wordRange.count > 1 {
+        let n = natural(phrase)
+        let lastWord = Pacing.secondsPerToken(
+            wpm: wpm,
+            multiplier: tokens[phrase.wordRange.upperBound - 1].delayMultiplier,
+            boundary: tokens[phrase.wordRange.upperBound - 1].boundary)
+        if durations[k] + 1e-9 < max(PhrasePacing.donorRetention * n, lastWord) { donorsSafe = false }
+    }
+    expect(donorsSafe, "donor phrases keep ≥70% of natural time and ≥ their boundary word")
+}
+do {
+    // A sentence of only single words has no donors: word mode is untouched.
+    let tokens = Tokenizer.tokenize("Cat naps quietly today.")
+    let phrases = PhraseChunker.chunk(tokens)
+    let wpm = 400.0
+    let durations = PhrasePacing.durations(phrases: phrases, tokens: tokens, wpm: wpm)
+    var unchanged = true
+    for (k, phrase) in phrases.enumerated() where phrase.wordRange.count == 1 {
+        let n = phrase.wordRange.reduce(0.0) {
+            $0 + Pacing.secondsPerToken(wpm: wpm, multiplier: tokens[$1].delayMultiplier,
+                                        boundary: tokens[$1].boundary)
+        }
+        if abs(durations[k] - n) > 1e-9 { unchanged = false }
+    }
+    expect(unchanged, "an all-singles sentence keeps word-mode pacing exactly")
+}
+do {
+    // Sentence honesty holds above 400 WPM too, where boundary floors are live.
+    let tokens = Tokenizer.tokenize("It was one of the best days of the year. Onward we go now.")
+    let phrases = PhraseChunker.chunk(tokens)
+    let wpm = 800.0
+    let durations = PhrasePacing.durations(phrases: phrases, tokens: tokens, wpm: wpm)
+    var sums: [Int: (got: Double, want: Double)] = [:]
+    for (k, phrase) in phrases.enumerated() {
+        var e = sums[phrase.sentenceIndex] ?? (0, 0)
+        e.got += durations[k]
+        e.want += phrase.wordRange.reduce(0.0) {
+            $0 + Pacing.secondsPerToken(wpm: wpm, multiplier: tokens[$1].delayMultiplier,
+                                        boundary: tokens[$1].boundary)
+        }
+        sums[phrase.sentenceIndex] = e
+    }
+    expect(sums.values.allSatisfy { abs($0.got - $0.want) < 1e-9 },
+           "sentence honesty survives the high-band pause floors")
+    expect(PhrasePacing.durations(phrases: [], tokens: [], wpm: 400).isEmpty, "empty stream -> empty durations")
+    expect(PhrasePacing.durations(phrases: phrases, tokens: tokens, wpm: 0).allSatisfy { $0 == 0 },
+           "zero WPM guarded like Pacing")
+}
+
+print("\nPositionReconciler")
+do {
+    let anchors = [0, 4, 10, 18]
+    expectEqual(PositionReconciler.tokenIndex(nearestTo: 0, anchors: anchors), 0, "exact first anchor")
+    expectEqual(PositionReconciler.tokenIndex(nearestTo: 10, anchors: anchors), 2, "exact middle anchor")
+    expectEqual(PositionReconciler.tokenIndex(nearestTo: 9, anchors: anchors), 1, "between anchors -> earlier word")
+    expectEqual(PositionReconciler.tokenIndex(nearestTo: 18, anchors: anchors), 3, "exact last anchor")
+    expectEqual(PositionReconciler.tokenIndex(nearestTo: 999, anchors: anchors), 3, "past end clamps to last")
+    expectEqual(PositionReconciler.tokenIndex(nearestTo: -5, anchors: anchors), 0, "negative clamps to first")
+    expectEqual(PositionReconciler.tokenIndex(nearestTo: 7, anchors: []), 0, "empty anchors -> 0")
+}
+do {
+    // Round-trip: reconciling a token's own anchor recovers its index.
+    let text = "First paragraph here.\n\nSecond one — with 1,000 numbers and \"quotes.\" Done."
+    let result = Ledger.tokenize(text)
+    var ok = true
+    for token in result.tokens {
+        if PositionReconciler.tokenIndex(nearestTo: token.word.sourceRange.lowerBound, anchors: result.anchors) != token.word.ordinal {
+            ok = false
+            break
+        }
+    }
+    expect(ok && !result.tokens.isEmpty, "anchor round-trips to its own token index")
+}
+
+print("\nSkimStore position durability")
+do {
+    // New columns round-trip through upsert, updatePosition, and the row mapper.
+    let store = try SkimStore(path: ":memory:")
+    let now = Date()
+    var item = ReadItem(body: "alpha beta gamma", source: .manual, wordCount: 3, createdAt: now, updatedAt: now)
+    item.tokenizerVersion = 1
+    item.lastCharOffset = 6
+    try store.upsertReadItem(item)
+    var loaded = try store.readItem(id: item.id)
+    expectEqual(loaded?.tokenizerVersion, 1, "upsert stores tokenizer_version")
+    expectEqual(loaded?.lastCharOffset, 6, "upsert stores last_char_offset")
+
+    try store.updatePosition(id: item.id, tokenIndex: 2, wpm: 425, readingHand: "left",
+                             charOffset: 11, tokenizerVersion: 1, updatedAt: now.addingTimeInterval(1))
+    loaded = try store.readItem(id: item.id)
+    expectEqual(loaded?.lastTokenIndex, 2, "updatePosition still stores token index")
+    expectEqual(loaded?.lastCharOffset, 11, "updatePosition stores char offset")
+    expectEqual(loaded?.tokenizerVersion, 1, "updatePosition stores tokenizer version")
+} catch {
+    expect(false, "position durability roundtrip threw: \(error)")
+}
+do {
+    // A database created before the columns existed migrates additively: opening
+    // it adds the columns with legacy defaults (version 0, offset -1) and leaves
+    // existing rows readable.
+    let path = FileManager.default.temporaryDirectory
+        .appendingPathComponent("corechecks-legacy-\(UUID().uuidString).sqlite").path
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    try makeLegacyReadItemsDatabase(at: path, rowId: "legacy-row")
+
+    let store = try SkimStore(path: path)
+    let loaded = try store.readItem(id: "legacy-row")
+    expectEqual(loaded?.lastTokenIndex, 7, "legacy row keeps its token index")
+    expectEqual(loaded?.tokenizerVersion, 0, "legacy row migrates with tokenizer_version 0")
+    expectEqual(loaded?.lastCharOffset, -1, "legacy row migrates with last_char_offset -1")
+
+    try store.updatePosition(id: "legacy-row", tokenIndex: 9, wpm: 400, readingHand: "right",
+                             charOffset: 42, tokenizerVersion: 1, updatedAt: Date())
+    let updated = try store.readItem(id: "legacy-row")
+    expectEqual(updated?.lastCharOffset, 42, "migrated row accepts new-column writes")
+    expectEqual(updated?.tokenizerVersion, 1, "migrated row accepts version writes")
+} catch {
+    expect(false, "legacy migration check threw: \(error)")
 }
 
 print("")

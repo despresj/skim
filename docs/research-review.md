@@ -3,6 +3,12 @@
 **Reviewed:** 2026-07-04  
 **Scope:** Product and implementation material in this repository only. No external literature review was performed.
 
+> **Superseded for external evidence (2026-07-11):** the peer-reviewed literature review this document
+> called for now exists at [rsvp-literature-review.md](rsvp-literature-review.md), with machine-readable
+> citations in [rsvp-literature-review.json](rsvp-literature-review.json). It verifies or corrects each
+> claim in the evidence-status table below (see its §5 product-claims audit and Appendix). This file
+> remains the internal product-gap audit.
+
 ## Executive summary
 
 Skim has a coherent thesis: RSVP is most useful as an external cadence and attention aid, not as a promise of superhuman reading speed. The product already addresses several known failure modes identified in its own documents—loss of context, difficult recovery, robotic pacing, control overload, interruption, and uncertainty about comprehension.

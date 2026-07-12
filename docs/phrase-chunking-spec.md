@@ -60,8 +60,20 @@ reordered.
   word-based semantics for counts, progress, persistence, and exports;
 - empty input produces an empty array.
 
-All constants below are product decisions, not settings. There is no
-user-facing phrase mode, phrase length knob, or toggle.
+All constants below are product decisions, not settings. Phrase reading shipped
+(2026-07-11) as a single opt-in toggle on iPhone — off by default, no length
+knobs, no per-chunk configuration. The word stream remains the canonical model:
+the toggle changes only the display unit, and the phrase pivot is the standard
+length-bucketed ORP of the joined text, so a one-word phrase is pixel-identical
+to word mode. Display timing is **sentence-honest** rather than per-phrase-exact
+(`PhrasePacing`): within every sentence the total display time equals the word
+stream's exactly, but lone words are raised to a minimum hold (1.4× base) funded
+proportionally by the sentence's longer phrases — donors keep ≥70% of their
+natural time and never drop below their boundary word's own duration. The
+`PhraseToken.delayMultiplier` sum contract is unchanged; `PhrasePacing` is a
+display-rhythm layer above it. Multi-word units render with phrase ink (leaders
+at 70%, content word full, no accented letter) and arrive on an ~80ms crossfade
+(hard cut under Reduce Motion and in word mode).
 
 ---
 
