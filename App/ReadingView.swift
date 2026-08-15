@@ -77,12 +77,6 @@ struct ReadingView: View {
     private static let gestureDebug =
         ProcessInfo.processInfo.environment["SKIM_GESTURE_DEBUG"] != nil
 
-    /// X-position of the locked pivot center, measured from the leading edge. Set
-    /// so the focal column sits in the left third — room for the short lead-in to
-    /// its left and the long tail to flow right — for either reading hand. Even on
-    /// the narrowest iPhone this stays left of center.
-    private let pivotAnchorX: CGFloat = 110
-
     // Live gesture state for the axis-locked joystick.
     @State private var gestureActive = false
     @State private var speedBaseline = 0
@@ -194,32 +188,44 @@ struct ReadingView: View {
             ZStack {
                 ReadingCanvas()
 
-                ReadingWarmth(warmth: viewModel.speedWarmth, leftHanded: leftHanded,
-                              intensity: auraIntensity)
+                if !viewModel.isReadingAloud {
+                    ReadingWarmth(warmth: viewModel.speedWarmth, leftHanded: leftHanded,
+                                  intensity: auraIntensity)
 
-                topContent(height: geo.size.height, width: geo.size.width)
+                    topContent(height: geo.size.height, width: geo.size.width)
+                }
 
                 bottomContent(height: geo.size.height)
 
-                readingSurfaceGestureLayer(size: geo.size)
+                if !viewModel.isReadingAloud {
+                    readingSurfaceGestureLayer(size: geo.size)
+                }
 
                 pausedThreadlineLayer(size: geo.size)
 
-                navFlashLayer
+                if !viewModel.isReadingAloud {
+                    navFlashLayer
 
-                controlZone(width: gaugeZoneWidth)
+                    controlZone(width: gaugeZoneWidth)
 
-                recenterButton
+                    recenterButton
+                }
 
                 topBar
 
                 copiedPill
 
-                newTextChip
+                readAloudPill
 
                 // Front-most so its drag strip wins over the thumb rail where they
                 // overlap at the foot of the screen.
                 scrubberLayer
+
+                readAloudPreviewControls
+
+                // Narration is operated from a thumb-friendly transport dock,
+                // above the progress line and in front of surface gestures.
+                readAloudControls
 
                 // Dev-only zone visualizer. Never hit-testable, so it can sit on
                 // top without ever changing which layer owns a touch.
@@ -293,7 +299,7 @@ struct ReadingView: View {
             .foregroundStyle(Color.readingMuted)
             .padding(.leading, 11)
             .padding(.trailing, 15)
-            .frame(height: 40)
+            .frame(height: 44)
             .background(Color.readingSurface.opacity(0.7), in: Capsule())
             .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
         }
@@ -307,6 +313,12 @@ struct ReadingView: View {
     /// full read with a haptic + the "Copied" pill; Gesture tips re-shows the hints.
     private var overflowMenu: some View {
         Menu {
+            if viewModel.canReadAloud {
+                Button { viewModel.toggleReadAloud() } label: {
+                    Label(viewModel.isReadingAloud ? "Stop read aloud" : "Read aloud (AI voice)",
+                          systemImage: viewModel.isReadingAloud ? "stop.fill" : "waveform")
+                }
+            }
             Button { openSettings() } label: { Label("Settings", systemImage: "gearshape") }
             Button { openExport() } label: { Label("Export video", systemImage: "film.fill") }
             Button { openIdeas() } label: { Label("Add idea", systemImage: "lightbulb") }
@@ -344,12 +356,265 @@ struct ReadingView: View {
         }
     }
 
+    /// Network preparation and failures need a small acknowledgement; once audio
+    /// starts, the moving word + Threadline tracker are the status indicator.
+    @ViewBuilder
+    private var readAloudPill: some View {
+        switch viewModel.readAloudStatus {
+        case .preparing:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small).tint(Color.readingAccent)
+                Text("Preparing AI voice…")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            .foregroundStyle(Color.readingForeground)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Color.readingSurface.opacity(0.94), in: Capsule())
+            .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
+            .allowsHitTesting(false)
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.circle")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.readingForeground)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Color.readingSurface.opacity(0.94), in: Capsule())
+                .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
+                .padding(.horizontal, 24)
+                .allowsHitTesting(false)
+        case .idle, .speaking, .paused:
+            EmptyView()
+        }
+    }
+
+    /// A temporary voice instrument, present only while narration is engaged. It
+    /// keeps the sacred surface quiet: one low capsule, a terse rate rocker, and
+    /// one unmistakable transport target. The transport sits nearest the selected
+    /// reading hand; preparing swaps its glyph to cancel.
+    @ViewBuilder
+    private var readAloudControls: some View {
+        if viewModel.isReadingAloud {
+            HStack(spacing: 0) {
+                if leftHanded {
+                    readAloudTransportButton
+                    readAloudDivider
+                    readAloudRewindButton
+                }
+
+                readAloudRateRocker
+
+                if !leftHanded {
+                    readAloudRewindButton
+                    readAloudDivider
+                    readAloudTransportButton
+                }
+            }
+            .padding(4)
+            .background(Color.readingSurface.opacity(0.94), in: Capsule())
+            .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.1), radius: 12, y: 5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(.bottom, 58)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .animation(.easeOut(duration: 0.2), value: viewModel.isReadingAloud)
+        }
+    }
+
+    /// Forgiving narration seek: the progress thumb previews prose first, then the
+    /// reader chooses which position moves. A manual prose scroll needs only the
+    /// one-tap route back to the media clock.
+    @ViewBuilder
+    private var readAloudPreviewControls: some View {
+        if viewModel.isReadingAloud, readAloudPreviewBarIsVisible {
+            Group {
+                if viewModel.isReadAloudSeeking {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Color.readingAccent)
+                        Text("Jumping to audio…")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.readingForeground)
+                        Spacer(minLength: 8)
+                        backToCurrentAudioButton
+                    }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 4)
+                    .accessibilityIdentifier("reader.read-aloud-seeking")
+                } else if viewModel.showsReadAloudPreviewActions {
+                    VStack(spacing: 5) {
+                        if let error = viewModel.readAloudSeekError {
+                            Text(error)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.readingAccent)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                        }
+                        HStack(spacing: 4) {
+                            Button { viewModel.jumpReadAloudToPreview() } label: {
+                                Text(viewModel.readAloudSeekError == nil
+                                     ? "Jump audio here" : "Retry jump")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Color.readingBackground)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(Color.readingAccent, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("reader.read-aloud-jump")
+                            .accessibilityHint("Moves narration to the previewed text")
+
+                            backToCurrentAudioButton
+                        }
+                        .padding(4)
+                    }
+                } else {
+                    backToCurrentAudioButton
+                        .padding(4)
+                }
+            }
+            .background(Color.readingSurface.opacity(0.96), in: RoundedRectangle(
+                cornerRadius: 25, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous)
+                .stroke(Color.readingBorder, lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.08), radius: 10, y: 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 118)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    private var backToCurrentAudioButton: some View {
+        Button { viewModel.returnToReadAloudCursor() } label: {
+            Label("Back to current", systemImage: "scope")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.readingForeground)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("reader.read-aloud-back-current")
+        .accessibilityHint("Returns the text to the word currently playing")
+    }
+
+    private var readAloudRateRocker: some View {
+        HStack(spacing: 0) {
+            readAloudRateButton(
+                title: "Slower",
+                systemImage: "minus",
+                enabled: viewModel.canSlowReadAloud,
+                action: viewModel.slowerReadAloud)
+
+            Button { viewModel.resetReadAloudRate() } label: {
+                Text(viewModel.readAloudRateLabel)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.readingForeground)
+                    .contentTransition(.numericText())
+                    .frame(width: 54, height: 48)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("reader.read-aloud-rate")
+            .accessibilityLabel("Reset narration speed")
+            .accessibilityValue(viewModel.readAloudRateLabel)
+            .accessibilityHint("Returns narration to one times speed")
+
+            readAloudRateButton(
+                title: "Faster",
+                systemImage: "plus",
+                enabled: viewModel.canSpeedReadAloud,
+                action: viewModel.fasterReadAloud)
+        }
+        .frame(height: 48)
+    }
+
+    private var readAloudDivider: some View {
+        Rectangle()
+            .fill(Color.readingBorder)
+            .frame(width: 1, height: 24)
+            .padding(.horizontal, 5)
+            .allowsHitTesting(false)
+    }
+
+    private var readAloudTransportButton: some View {
+        Button { viewModel.toggleReadAloudPlayback() } label: {
+            Image(systemName: readAloudTransportIcon)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(Color.readingBackground)
+                .frame(width: 48, height: 48)
+                .background(Color.readingForeground, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("reader.read-aloud-toggle")
+        .accessibilityLabel(readAloudTransportLabel)
+        .accessibilityValue(viewModel.readAloudRateLabel)
+    }
+
+    private var readAloudRewindButton: some View {
+        Button { viewModel.rewindReadAloud10Seconds() } label: {
+            Image(systemName: "gobackward.10")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.readingForeground.opacity(
+                    viewModel.canRewindReadAloud ? 0.78 : 0.22))
+                .frame(width: 46, height: 48)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!viewModel.canRewindReadAloud)
+        .accessibilityIdentifier("reader.read-aloud-back-10")
+        .accessibilityLabel("Back 10 seconds")
+        .accessibilityHint("Replays the previous ten seconds of narration")
+    }
+
+    private func readAloudRateButton(
+        title: String,
+        systemImage: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.readingForeground.opacity(enabled ? 0.72 : 0.22))
+            .frame(width: 44, height: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityIdentifier("reader.read-aloud-\(title.lowercased())")
+        .accessibilityLabel(title + " narration")
+        .accessibilityValue(viewModel.readAloudRateLabel)
+    }
+
+    private var readAloudTransportIcon: String {
+        switch viewModel.readAloudStatus {
+        case .preparing: "xmark"
+        case .speaking: "pause.fill"
+        case .paused: "play.fill"
+        case .idle, .failed: "play.fill"
+        }
+    }
+
+    private var readAloudTransportLabel: String {
+        switch viewModel.readAloudStatus {
+        case .preparing: "Cancel narration"
+        case .speaking: "Pause narration"
+        case .paused: "Resume narration"
+        case .idle, .failed: "Play narration"
+        }
+    }
+
     /// Pause a running cruise (the read shouldn't advance behind the sheet), then
     /// open Export for the current read — its prose, saved title, and current speed.
     /// We deliberately don't auto-resume on dismiss: the safe default is to stay put.
     private func openExport() {
         dbg("control tap: export")
         if viewModel.state == .cruisePlaying { viewModel.pauseCruise() }
+        if viewModel.isReadingAloud { viewModel.stopReadAloud() }
         exportVM = ExportViewModel(
             text: viewModel.reviewText,
             title: viewModel.currentTitle ?? "",
@@ -396,16 +661,26 @@ struct ReadingView: View {
 
     private func topContent(height: CGFloat, width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            PivotWord(word: viewModel.currentDisplayText ?? "",
-                      anchorX: pivotAnchorX,
-                      containerWidth: width,
-                      warmth: viewModel.speedWarmth,
-                      contentWordLength: viewModel.currentDisplayContentLength)
+            Group {
+                if let latex = viewModel.currentLatexSpan {
+                    LatexHero(span: latex, containerWidth: width)
+                } else {
+                    PivotWord(word: viewModel.currentDisplayText ?? "",
+                              anchorX: SkimLayout.readerPivotAnchor(for: width),
+                              containerWidth: width,
+                              warmth: viewModel.speedWarmth,
+                              contentWordLength: viewModel.currentDisplayContentLength)
+                }
+            }
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("reader.active-word")
+                .accessibilityLabel(viewModel.currentDisplayText ?? "")
+                .accessibilityValue(viewModel.currentLatexSpan == nil ? "" : "Typeset math")
                 // Unit changes: word mode keeps its hard cut (at word cadence a
                 // fade would smear), but phrase units hold long enough that the
                 // cut reads as a flash — so they arrive on a breath-short
                 // crossfade instead. Reduce Motion keeps the hard cut everywhere.
-                .id(viewModel.currentIndex)
+                .id(viewModel.currentDisplayIdentity)
                 .transition(.opacity)
                 .animation(viewModel.phraseReading && !reduceMotion
                            ? .easeOut(duration: 0.08) : nil,
@@ -457,6 +732,7 @@ struct ReadingView: View {
             if showsContext && viewModel.state != .paused {
                 ContextStrip(viewModel: viewModel)
                     .padding(.horizontal, 28)
+                    .frame(maxWidth: SkimLayout.readerColumnMaxWidth)
                     .transition(.opacity)
             }
             // Lift the context block well clear of the home indicator: a fixed gap
@@ -473,11 +749,13 @@ struct ReadingView: View {
                 .foregroundStyle(Color.readingMuted)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 28)
+                .frame(maxWidth: SkimLayout.readerColumnMaxWidth)
                 .padding(.bottom, 8)
                 .opacity(viewModel.shouldShowPauseChrome ? 1 : 0)
                 .animation(.easeOut(duration: 0.22), value: viewModel.shouldShowPauseChrome)
-            ProgressLine(progress: viewModel.progress, warmth: viewModel.speedWarmth)
+            ProgressLine(progress: viewModel.displayedProgress, warmth: viewModel.speedWarmth)
                 .padding(.horizontal, 28)
+                .frame(maxWidth: SkimLayout.readerColumnMaxWidth)
                 // Raised off the bottom safe area for clean breathing room above
                 // the home indicator.
                 .padding(.bottom, 26)
@@ -502,23 +780,36 @@ struct ReadingView: View {
     /// (matching `ContextStrip`'s 28) and the paused Threadline reclaims the strip.
     private var backReserve: CGFloat { 28 }
 
-    /// Paused context viewport height. The band is bottom-anchored above the progress
-    /// cluster (see `contextBand`), so growing the height extends it *upward* toward
-    /// the word. We anchor the top at ~0.41h — close under the high pivot word but
-    /// with a generous gap — so the scroll window is as tall as the space allows.
-    /// `max` keeps it sane on very short screens. (0.41 is the on-device tuning knob:
-    /// raise it for more padding under the word, lower it to climb closer.)
+    /// Normal pause leaves room for the RSVP hero. Narration has no hero, so its
+    /// full-text tracker reclaims the upper canvas and begins just below navigation.
     private func threadlineHeight(_ screenHeight: CGFloat) -> CGFloat {
-        let bottom = screenHeight - screenHeight * 0.13 - 30
-        let top = screenHeight * 0.41
+        let bottom = threadlineBottom(screenHeight)
+        let top = viewModel.isReadingAloud
+            ? max(88, screenHeight * 0.12)
+            : screenHeight * 0.41
         return max(200, bottom - top)
+    }
+
+    /// Voice controls occupy the clear strip above progress. While their slim
+    /// capsule is present, shorten the Threadline just enough that prose never
+    /// runs underneath it.
+    private func threadlineBottom(_ screenHeight: CGFloat) -> CGFloat {
+        let narrationDock: CGFloat = viewModel.isReadingAloud ? 62 : 0
+        let previewBar: CGFloat = readAloudPreviewBarIsVisible
+            ? (viewModel.readAloudSeekError == nil ? 54 : 76)
+            : 0
+        return screenHeight - screenHeight * 0.13 - 30 - narrationDock - previewBar
+    }
+
+    private var readAloudPreviewBarIsVisible: Bool {
+        viewModel.isReadAloudBrowsing || viewModel.showsReadAloudPreviewActions
     }
 
     /// The paused context's vertical span on screen (matching `bottomContent`'s
     /// layout), padded a touch for forgiving touch arbitration. A press starting in
     /// this band is eligible to scroll the context instead of holding to read.
     private func contextBand(_ size: CGSize) -> ClosedRange<CGFloat> {
-        let bottom = size.height - size.height * 0.13 - 30
+        let bottom = threadlineBottom(size.height)
         let top = bottom - threadlineHeight(size.height)
         return (top - 12)...(bottom + 12)
     }
@@ -536,10 +827,7 @@ struct ReadingView: View {
     @ViewBuilder
     private func pausedThreadlineLayer(size: CGSize) -> some View {
         if showsPausedThreadline {
-            let band = contextBand(size)
-            let midY = (band.lowerBound + band.upperBound) / 2
-            let leading = leftHanded ? gaugeReserve : backReserve
-            let colWidth = max(0, size.width - gaugeReserve - backReserve)
+            let rect = threadlineRect(size)
             Threadline(
                 viewModel: viewModel,
                 height: threadlineHeight(size.height),
@@ -554,8 +842,8 @@ struct ReadingView: View {
                 onCruiseToggle: { viewModel.toggleCruise() },
                 onOffCenterChange: { offCenter = $0 }
             )
-            .frame(width: colWidth, height: threadlineHeight(size.height))
-            .position(x: leading + colWidth / 2, y: midY)
+            .frame(width: rect.width, height: rect.height)
+            .position(x: rect.midX, y: rect.midY)
             // Fade the map while a hold streams words, so the pivot word stays hero.
             .opacity(viewModel.state == .paused ? 1 : 0.18)
             .animation(.easeOut(duration: 0.2), value: viewModel.state)
@@ -572,7 +860,8 @@ struct ReadingView: View {
     /// icon-only after a beat to stay calm.
     @ViewBuilder
     private var recenterButton: some View {
-        if viewModel.state == .paused && viewModel.shouldShowContext && offCenter {
+        if viewModel.state == .paused && viewModel.shouldShowContext
+            && !viewModel.isReadingAloud && offCenter {
             Button { viewModel.recenterContext() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "scope")
@@ -612,12 +901,24 @@ struct ReadingView: View {
     /// On-screen rect of the interactive paused band — used to yield the surface
     /// gesture for presses that start inside it.
     private func threadlineHitRect(_ size: CGSize) -> CGRect {
+        threadlineRect(size).insetBy(dx: 0, dy: -12)
+    }
+
+    /// One geometry source for the visible paused prose and its touch arbitration.
+    /// The column stays inside the hand-control reserves, then centers and caps on
+    /// wider iPad windows so prose never becomes an unreadably long line.
+    private func threadlineRect(_ size: CGSize) -> CGRect {
         let band = contextBand(size)
-        let midY = (band.lowerBound + band.upperBound) / 2
-        let h = threadlineHeight(size.height)
-        let leading = leftHanded ? gaugeReserve : backReserve
-        let colWidth = max(0, size.width - gaugeReserve - backReserve)
-        return CGRect(x: leading, y: midY - h / 2 - 12, width: colWidth, height: h + 24)
+        let availableLeading = leftHanded ? gaugeReserve : backReserve
+        let availableWidth = max(0, size.width - gaugeReserve - backReserve)
+        let width = min(SkimLayout.threadlineMaxWidth, availableWidth)
+        let leading = availableLeading + max(0, (availableWidth - width) / 2)
+        return CGRect(
+            x: leading,
+            y: (band.lowerBound + band.upperBound - threadlineHeight(size.height)) / 2,
+            width: width,
+            height: threadlineHeight(size.height)
+        )
     }
 
     // MARK: Scrubber (drag the progress line to seek)
@@ -632,7 +933,9 @@ struct ReadingView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             ProgressScrubber(viewModel: viewModel)
+                .accessibilityIdentifier("reader.progress-scrubber")
                 .padding(.horizontal, 28)
+                .frame(maxWidth: SkimLayout.readerColumnMaxWidth)
                 // Center the 40pt touch strip on the line sitting at bottom 26.
                 .padding(.bottom, 7.5)
         }
@@ -1030,42 +1333,6 @@ struct ReadingView: View {
         }
     }
 
-    // MARK: New-text pickup chip
-
-    /// A gentle, tappable prompt that something fresh was copied while a read was
-    /// already loaded — so the clipboard-first flow never silently swaps the text
-    /// out from under you. Tap it to load the new text; the small ✕ keeps what
-    /// you're reading. It sits low and *centered*, in the quiet gap above the bottom
-    /// progress line / home indicator — deliberately off the reading-hand edge so it
-    /// never collides with the right-side action rail (export/ideas). Same
-    /// surface/hairline family as the other overlays.
-    @ViewBuilder
-    private var newTextChip: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            if viewModel.hasPendingClipboard && pickupVisible {
-                NewTextChip(
-                    onRead: { viewModel.loadPendingClipboard() },
-                    onDismiss: { viewModel.dismissPendingClipboard() }
-                )
-                .padding(.horizontal, 24)
-                // Lifted clear of the progress line + home indicator, landing in
-                // the calm band beneath the context strip's lower fade.
-                .padding(.bottom, 64)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.34, dampingFraction: 0.82),
-                   value: viewModel.hasPendingClipboard)
-    }
-
-    /// Only ever offer the pickup at rest — never mid-flow — so the sacred
-    /// surface stays clear while words are actually streaming. (Foregrounding
-    /// already drops a live read to `paused`, so in practice the chip lands here.)
-    private var pickupVisible: Bool {
-        viewModel.state == .ready || viewModel.state == .paused ||
-        viewModel.state == .completed
-    }
 }
 
 /// One-time gesture coaching, shown on the first reader entry: a compact
@@ -1133,108 +1400,27 @@ private struct GestureHintsOverlay: View {
     }
 }
 
-/// The "new text copied" pickup chip: a clipboard glyph, a short label, and a
-/// quiet dismiss. A compact floating pill for the lower thumb zone — the body is
-/// one tap-to-load button; the trailing ✕ keeps the current read. Styled to match
-/// the flick-flash / back-chevron family.
-private struct NewTextChip: View {
-    let onRead: () -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 11) {
-            Button(action: onRead) {
-                HStack(spacing: 8) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.readingAccent)
-                    Text("New text — read it?")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color.readingForeground)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Rectangle()
-                .fill(Color.readingBorder)
-                .frame(width: 1, height: 18)
-
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Color.readingMuted)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .padding(.vertical, 10)
-        .background(Color.readingSurface.opacity(0.94), in: Capsule())
-        .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(0.28), radius: 14, y: 5)
-    }
-}
-
-/// A calm paragraph of the surrounding prose at the foot of the screen, centered
-/// on the current word so you can re-anchor at a glance without leaving the
-/// reading surface. Roughly two lines of context read above and below the lit
-/// word; both edges dissolve so the block melts into the reading space and never
-/// competes with the pivot word riding up top.
+/// A compact, decorative Threadline at the ready. Reusing the full prose renderer
+/// keeps native LaTeX attachments and occurrence-exact highlighting identical to
+/// the taller paused view; hit testing remains disabled by `bottomContent`.
 private struct ContextStrip: View {
     let viewModel: ReaderViewModel
 
-    /// Words of context each side — sized to fill ~2 lines above and below the
-    /// current word without overflowing the five-line block. Symmetric so the
-    /// lit word lands near the middle line.
-    private let span = 16
-
     var body: some View {
-        let w = ReadingContext.window(
-            tokens: viewModel.tokens,
-            index: viewModel.currentIndex,
-            before: span,
-            after: span
+        Threadline(
+            viewModel: viewModel,
+            height: 150,
+            showsScrollIndicator: false,
+            centersText: true,
+            onHoldRead: {},
+            onRelease: {},
+            onCruiseToggle: {},
+            onOffCenterChange: { _ in }
         )
-
-        (
-            phrase(w.before.isEmpty ? "" : w.before + " ", Color.readingMuted.opacity(0.82))
-            + phrase(w.current, Color.readingForeground).bold()
-            + phrase(w.after.isEmpty ? "" : " " + w.after, Color.readingMuted.opacity(0.82))
-        )
-        .font(.system(size: 18, weight: .regular))
-        .lineSpacing(6)
-        .multilineTextAlignment(.center)
-        .lineLimit(5)
-        // A fixed-height band that vertically centers its lines: the block stays
-        // put as words re-flow, and the lit current word holds near the middle
-        // instead of drifting as line counts change. Clipped so nothing spills
-        // past the fade.
         .frame(maxWidth: .infinity)
         .frame(height: 150)
         .clipped()
-        // No per-word animation — the text re-flows instantly, no shimmer.
         .animation(nil, value: viewModel.currentIndex)
-        // Dissolve both edges so the outer lines melt into the reading space and
-        // attention settles on the centered current word.
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .black, location: 0.28),
-                    .init(color: .black, location: 0.72),
-                    .init(color: .clear, location: 1.0),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-    }
-
-    private func phrase(_ s: String, _ color: Color) -> Text {
-        Text(s).foregroundColor(color)
     }
 }
 
@@ -1286,8 +1472,8 @@ private struct PivotWord: View {
     // Large, rounded, and solidly weighted for a crisp, high-contrast focal word
     // that never thins out or shimmers. `baseSize` is the everyday size; long words
     // shrink toward `minSize` before any shift is considered.
-    private let baseSize: CGFloat = 52
-    private let minSize: CGFloat = 30
+    private var baseSize: CGFloat { SkimLayout.readerHeroFontSize(for: containerWidth) }
+    private var minSize: CGFloat { containerWidth >= 700 ? 34 : 30 }
     private let weight: UIFont.Weight = .semibold
     private let tracking: CGFloat = 0.5
     /// Horizontal breathing room kept between the active word and each screen edge.
@@ -1754,7 +1940,7 @@ private struct ProgressScrubber: View {
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
-            let p = max(0, min(1, viewModel.progress))
+            let p = max(0, min(1, viewModel.displayedProgress))
             let cx = CGFloat(p) * w
 
             ZStack {

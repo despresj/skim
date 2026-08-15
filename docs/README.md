@@ -24,6 +24,11 @@ Start with these documents:
 
 These documents define how committed work behaves. They do not add backlog.
 
+## Proposed interaction specs
+
+- [`read-aloud-follow-along-spec.md`](read-aloud-follow-along-spec.md) — focused
+  full-text narration mode and forgiving progress seek behavior.
+
 ## Historical context
 
 - [`trance-pass-spec.md`](trance-pass-spec.md) — the roadmap that led to the

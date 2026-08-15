@@ -14,7 +14,10 @@ to the reader without adding configuration or performance anxiety?
 - iPhone reading from clipboard, pasted text, deep links, and text files;
 - hold-to-read and hands-free Cruise with gesture-driven speed and navigation;
 - paused context, progress, time remaining, recents, resume, and review;
-- local themes, MP4/GIF export, and optional BYOK comprehension checks;
+- local themes, MP4/GIF export, native LaTeX typesetting, optional BYOK
+  comprehension checks, and BYOK read-aloud narration with a synchronized
+  paused word tracker, slim play/pause/rate/10-second-replay controls, and
+  interruption-safe system playback through the Lock Screen and Control Center;
 - macOS `skim-video` Markdown/text-to-MP4 command using the shared exporter;
 - deterministic tokenizer boundaries and the core text-cleanup engine;
 - the macOS summon panel (⌥Space): clipboard and Services import through the

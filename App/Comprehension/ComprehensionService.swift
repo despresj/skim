@@ -20,6 +20,9 @@ import os
     private var activeReadId: String?
     /// Bumps when stored checks change, so SwiftUI re-derives status.
     private(set) var revision = 0
+    /// Keychain state is not itself observable. Bump this after explicit key
+    /// mutations so the reader's conditional Read Aloud menu item updates live.
+    private(set) var keyRevision = 0
 
     init(store: SkimStore?, keyStore: APIKeyStore,
          provider: ComprehensionQuestionProvider, settings: AISettings) {
@@ -29,10 +32,26 @@ import os
         self.settings = settings
     }
 
-    var hasKey: Bool { keyStore.hasOpenAIKey() }
+    var hasKey: Bool {
+        _ = keyRevision
+        return keyStore.hasOpenAIKey()
+    }
     func maskedKey() -> String? { keyStore.maskedKey() }
-    func saveKey(_ key: String) throws { try keyStore.saveOpenAIKey(key) }
-    func deleteKey() throws { try keyStore.deleteOpenAIKey() }
+    func saveKey(_ key: String) throws {
+        try keyStore.saveOpenAIKey(key)
+        keyRevision &+= 1
+    }
+    func deleteKey() throws {
+        try keyStore.deleteOpenAIKey()
+        keyRevision &+= 1
+    }
+
+    /// Internal handoff for an explicit, user-started API request. The key never
+    /// enters observable state and is never surfaced to SwiftUI.
+    func configuredAPIKey() -> String? {
+        guard let key = (try? keyStore.loadOpenAIKey()) ?? nil, !key.isEmpty else { return nil }
+        return key
+    }
 
     /// Read-only accessor the Settings UI uses to inspect current preferences.
     var settingsForUI: AISettings { settings }

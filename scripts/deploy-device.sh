@@ -6,7 +6,8 @@
 # agent to "reload onto device" after a change is verified clean (see CLAUDE.md).
 #
 # Usage: scripts/deploy-device.sh
-# Exit:  0 = built, installed, launched. Non-zero = build failed (nothing installed).
+# Exit:  0 = built and installed. Launch is best-effort because iOS rejects it
+# while the phone is locked. Non-zero = build or install failed.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -60,6 +61,8 @@ echo "▸ Installing onto device…"
 xcrun devicectl device install app --device "$UDID" "$APP"
 
 echo "▸ Launching…"
-xcrun devicectl device process launch --device "$UDID" "$BUNDLE_ID"
+if ! xcrun devicectl device process launch --device "$UDID" "$BUNDLE_ID"; then
+  echo "⚠ Installed successfully, but iOS did not allow an automatic launch (the phone may be locked)."
+fi
 
 echo "✓ Deployed to device."

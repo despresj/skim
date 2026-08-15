@@ -101,11 +101,17 @@ struct ExportView: View {
                     .monospacedDigit()
                 Spacer()
                 Button { viewModel.slower() } label: {
-                    Image(systemName: "minus.circle").foregroundStyle(Color.readingAccent)
+                    Image(systemName: "minus.circle")
+                        .foregroundStyle(Color.readingAccent)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Button { viewModel.faster() } label: {
-                    Image(systemName: "plus.circle").foregroundStyle(Color.readingAccent)
+                    Image(systemName: "plus.circle")
+                        .foregroundStyle(Color.readingAccent)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

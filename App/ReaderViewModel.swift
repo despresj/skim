@@ -1,6 +1,8 @@
 import Foundation
 import Observation
 import UIKit
+import AVFoundation
+import MediaPlayer
 
 /// Owns the reading session: clipboard loading, tokenization, the playback loop,
 /// and the reader state machine. The view layer only reads this and forwards
@@ -8,6 +10,24 @@ import UIKit
 @MainActor
 @Observable
 final class ReaderViewModel {
+    enum ReadAloudStatus: Equatable {
+        case idle
+        case preparing
+        case speaking
+        case paused
+        case failed(String)
+    }
+
+    /// Whether the full-text narration surface is following the media clock or
+    /// temporarily honoring a reader-selected viewport/seek preview. Keeping this
+    /// separate from `ReadAloudStatus` means browsing never lies about transport.
+    enum ReadAloudFollowState: Equatable {
+        case following
+        case browsing
+        case previewing(Int)
+        case seeking(Int)
+    }
+
     private(set) var tokens: [ReadingToken] = []
     /// UTF-16 word-start offsets into the canonical text, by token index — the
     /// durable half of the resume position (survives re-segmentation).
@@ -16,12 +36,17 @@ final class ReaderViewModel {
     /// word stream stays the canonical model — these only shape what's shown.
     private var phrases: [PhraseToken] = []
     private var phraseOfWord: [Int] = []
+    /// Display-only LaTeX groups over the durable word stream. A formula may span
+    /// several whitespace tokens, but it never changes their indices.
+    private(set) var latexSpans: [LatexSpan] = []
+    private var latexSpanOfWord: [Int] = []
     private(set) var currentIndex = 0
     private(set) var state: ReaderState = .idle {
-        // The one choke point every transition flows through — pause, background
-        // (`pauseForBackground` forces `.paused`), completion, and teardown all
-        // mutate `state`, so the screen-wake side effect can't be forgotten on
-        // any path. didSet never fires for the initial value, hence the explicit
+        // The one choke point every visual-reader transition flows through — pause,
+        // completion, and teardown all mutate `state`, so the screen-wake side
+        // effect can't be forgotten on any path. Read-aloud is intentionally not
+        // part of this: it behaves like audio and may continue on the Lock Screen.
+        // didSet never fires for the initial value, hence the explicit
         // `applyScreenWake()` at the end of `init`.
         didSet { applyScreenWake() }
     }
@@ -156,8 +181,51 @@ final class ReaderViewModel {
     /// The quarter (0…4) the scrub last passed, so the 25/50/75% haptics fire once
     /// each per sweep instead of buzzing continuously.
     private var scrubQuarter = -1
+    /// Narration keeps playing while its progress thumb previews. Track whether
+    /// the finger actually chose another token so a stationary tap never detaches
+    /// merely because the audio cursor advanced underneath it.
+    private var readAloudScrubStartIndex: Int?
+    private var readAloudScrubMoved = false
 
     private var playbackTask: Task<Void, Never>?
+
+    /// Read-aloud is deliberately a second transport over the same canonical
+    /// token cursor, not another ReaderState. Keeping the reader `.paused` leaves
+    /// the Threadline mounted while narration moves `currentIndex` from measured
+    /// word timestamp to measured word timestamp.
+    private let readAloudProvider: (any ReadAloudProviding)?
+    @ObservationIgnored private var readAloudTask: Task<Void, Never>?
+    @ObservationIgnored private var readAloudPrefetchTask: Task<PreparedReadAloudChunk, Error>?
+    @ObservationIgnored private var readAloudSeekTask: Task<Void, Never>?
+    @ObservationIgnored private var readAloudFailureTask: Task<Void, Never>?
+    @ObservationIgnored private var readAloudPlayer: AVAudioPlayer?
+    @ObservationIgnored private var readAloudCues: [SpeechCue] = []
+    @ObservationIgnored private var readAloudLoadedRange: Range<Int>?
+    @ObservationIgnored private var audioSessionObservers: [NSObjectProtocol] = []
+    private var resumeReadAloudAfterInterruption = false
+    private var readAloudSessionID: UUID?
+    private var readAloudSeekID: UUID?
+    private(set) var readAloudStatus: ReadAloudStatus = .idle {
+        didSet { updateSystemPlaybackPresentation() }
+    }
+    /// Observed separately from the AVAudioPlayer so the compact transport
+    /// enables replay the instant a prepared chunk becomes seekable.
+    private(set) var canRewindReadAloud = false
+    private static let readAloudRates: [Double] = [0.75, 1, 1.25, 1.5, 1.75, 2]
+    private(set) var readAloudRate: Double = 1
+    /// Canonical token under the real media clock. During narration this is the
+    /// only cursor allowed to update `currentIndex` or durable reading progress.
+    private(set) var readAloudAudioCursorIndex: Int?
+    /// Viewport/seek intent only. It never mutates `currentIndex` until the user
+    /// explicitly chooses “Jump audio here.”
+    private(set) var readAloudFollowState: ReadAloudFollowState = .following
+    /// A failed cross-chunk jump leaves the preview intact and explains why the
+    /// primary action changed to Retry. Normal narration failures use `failed`.
+    private(set) var readAloudSeekError: String?
+    /// Handler tokens are retained for the lifetime of the app's single reader
+    /// model. The command center retains the handlers too; keeping the tokens here
+    /// makes ownership explicit and prevents accidental duplicate registration.
+    @ObservationIgnored private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
 
     /// When the reader last settled into `.paused` — the clock the resume glide
     /// reads. Set on every pause path, consumed (nilled) by `planResumeGlide`.
@@ -228,15 +296,25 @@ final class ReaderViewModel {
     /// dismissed — true only if we were actively cruising when it opened.
     private var resumeCruiseAfterOverlay = false
 
-    init(store: SkimStore? = nil, comprehension: ComprehensionService? = nil) {
+    init(store: SkimStore? = nil, comprehension: ComprehensionService? = nil,
+         readAloudProvider: (any ReadAloudProviding)? = nil) {
         self.store = store
         self.comprehension = comprehension
+        self.readAloudProvider = readAloudProvider
+        let savedNarrationRate = UserDefaults.standard.double(forKey: "skim.readAloudRate")
+        if savedNarrationRate > 0 {
+            readAloudRate = Self.readAloudRates.min {
+                abs($0 - savedNarrationRate) < abs($1 - savedNarrationRate)
+            } ?? 1
+        }
         // Open at the user's preferred default speed so a cold start agrees with the
         // Settings choice rather than the hardcoded cruise constant.
         band = defaultCruisingBand
         // Property initialization skips didSet, so put the idle timer in a known
         // state for a fresh launch explicitly.
         applyScreenWake()
+        configureSystemPlayback()
+        configureAudioSessionEvents()
     }
 
     /// The text currently loaded into the reader, so re-grabbing the clipboard
@@ -264,19 +342,16 @@ final class ReaderViewModel {
     /// resumes update the list live; refreshed whenever `ResumeView` appears.
     private(set) var recents: [ReadItem] = []
 
+    /// Every read the user has pinned, newest-read first. This is loaded
+    /// independently of the 20-item Recent shelf so an older pin never vanishes.
+    private(set) var pinnedReads: [ReadItem] = []
+
     /// True when the New Text (paste) screen was opened *from* Reads — so it can
     /// show a "‹ Reads" back button that actually leads somewhere. Reads is the
     /// home/root: New Text is a create-flow reached from it, and `returnToReads()`
     /// goes back. False on a cold launch with no library (New Text is then the only
     /// screen, with nothing behind it) and cleared the moment a read loads.
     private(set) var canReturnToReads = false
-
-    /// Set when something new was copied while a read was already loaded. Rather
-    /// than silently swapping the text out from under you (and losing your place),
-    /// the view surfaces a gentle "New text — read it?" chip and waits. Detected
-    /// from the prompt-free change count alone, so the clipboard contents are only
-    /// ever read once you opt in by tapping the chip.
-    private(set) var hasPendingClipboard = false
 
     /// A URL delivered by a `skim://read?url=…` deep link, awaiting the user's
     /// choice on the fallback card. v1 doesn't extract article text, so the URL
@@ -295,7 +370,65 @@ final class ReaderViewModel {
         return Double(currentIndex) / Double(tokens.count)
     }
 
+    /// Progress shown by the line/thumb. A narration preview follows the finger,
+    /// while the real `progress` and saved cursor keep describing the audio.
+    var displayedProgress: Double {
+        guard !tokens.isEmpty else { return 0 }
+        return Double(readAloudPreviewIndex ?? currentIndex) / Double(tokens.count)
+    }
+
     var hasText: Bool { !tokens.isEmpty }
+
+    var isReadingAloud: Bool {
+        readAloudStatus == .preparing || readAloudStatus == .speaking
+            || readAloudStatus == .paused
+    }
+
+    var isReadAloudPlaying: Bool { readAloudStatus == .speaking }
+    var isReadAloudPaused: Bool { readAloudStatus == .paused }
+    var readAloudPreviewIndex: Int? {
+        switch readAloudFollowState {
+        case .previewing(let index), .seeking(let index): index
+        case .following, .browsing: nil
+        }
+    }
+    var isReadAloudFollowingAudio: Bool {
+        isReadingAloud && readAloudFollowState == .following
+    }
+    var isReadAloudBrowsing: Bool {
+        isReadingAloud && readAloudFollowState == .browsing
+    }
+    var isReadAloudSeeking: Bool {
+        if case .seeking = readAloudFollowState { return true }
+        return false
+    }
+    var showsReadAloudPreviewActions: Bool { readAloudPreviewIndex != nil }
+    /// Threadline centers on a preview while detached, but always highlights the
+    /// audio cursor. Outside narration both collapse to the canonical cursor.
+    var threadlineScrollTargetIndex: Int {
+        readAloudPreviewIndex ?? readAloudAudioCursorIndex ?? currentIndex
+    }
+    var threadlineHighlightedIndex: Int {
+        readAloudAudioCursorIndex ?? currentIndex
+    }
+    var canSlowReadAloud: Bool { readAloudRate > Self.readAloudRates.first! }
+    var canSpeedReadAloud: Bool { readAloudRate < Self.readAloudRates.last! }
+    var readAloudRateLabel: String {
+        if readAloudRate.rounded() == readAloudRate {
+            return "\(Int(readAloudRate))×"
+        }
+        var value = String(format: "%.2f", readAloudRate)
+        while value.last == "0" { value.removeLast() }
+        return "\(value)×"
+    }
+
+    /// The overflow command is present only when the shared BYOK key exists and
+    /// the paused/ready reading surface is on screen. While narration is active it
+    /// remains present as the Stop command even if another state changes briefly.
+    var canReadAloud: Bool {
+        readAloudProvider != nil && comprehension?.hasKey == true && hasText
+            && (isParked || isReadingAloud)
+    }
 
     // MARK: Reading-mode semantics — Pause and Cruise are modes; Hold is the clutch
     //
@@ -377,7 +510,8 @@ final class ReaderViewModel {
     var remainingTimeLabel: String {
         guard !tokens.isEmpty else { return "" }
         return "~" + ReadTimeEstimate.compact(
-            ReadTimeEstimate.remainingSeconds(tokens: tokens, from: currentIndex, wpm: wpm))
+            ReadTimeEstimate.remainingSeconds(
+                tokens: tokens, from: readAloudPreviewIndex ?? currentIndex, wpm: wpm))
     }
 
     // MARK: Read-time estimate ("time at default")
@@ -425,11 +559,9 @@ final class ReaderViewModel {
 
     // MARK: Loading
 
-    /// Grab the clipboard on launch and on every return to the foreground, so
-    /// freshly copied text is picked up instantly. Reloads only when the copied
-    /// text differs from what's already loaded — returning with the same
-    /// clipboard never interrupts an in-progress read. Empty clipboard with
-    /// nothing loaded → paste screen.
+    /// Grab the clipboard only when there is no read loaded. Once a document is
+    /// open, foreground clipboard changes are banked but otherwise ignored; the
+    /// explicit New Text flow is the sole authority for replacing the session.
     func loadClipboard() {
         let change = UIPasteboard.general.changeCount
         // Nothing copied since we last looked → don't touch the contents, so iOS
@@ -441,34 +573,8 @@ final class ReaderViewModel {
             return
         }
         lastPasteboardChange = change
-        // Something new was copied. If a read is already loaded, don't yank it
-        // away — raise the "new text" chip and let the reader decide. We hold off
-        // on reading the contents (and the paste prompt that comes with it) until
-        // they tap it. With nothing loaded yet, there's nothing to protect, so
-        // load straight away.
-        if hasText {
-            hasPendingClipboard = true
-        } else {
-            readPasteboard()
-        }
-    }
-
-    /// The reader tapped "New text — read it?": now read the freshly copied
-    /// contents (this is the opt-in that may surface the paste prompt) and load
-    /// them, replacing the current session and starting from the top.
-    func loadPendingClipboard() {
-        hasPendingClipboard = false
-        let previous = loadedText
+        guard !hasText else { return }
         readPasteboard()
-        // Confirm with a soft tick only if the read actually swapped in new text
-        // (a non-text or empty copy leaves the current read untouched).
-        if loadedText != previous { haptics.tick(.newText) }
-    }
-
-    /// The reader dismissed the chip — keep reading what's loaded. The change
-    /// count is already banked, so the same copy never nags again.
-    func dismissPendingClipboard() {
-        hasPendingClipboard = false
     }
 
     /// Explicit "Check Clipboard" tap — always reads the current contents, even
@@ -598,7 +704,6 @@ final class ReaderViewModel {
         currentIndex = 0
         state = tokens.isEmpty ? .idle : .ready
         gentleStartEligible = !tokens.isEmpty
-        hasPendingClipboard = false
         pendingResume = nil
         canReturnToReads = false
         // A parked manual read shows the user's chosen cruising band. Once a fresh
@@ -709,7 +814,6 @@ final class ReaderViewModel {
         currentIndex = 0
         currentReadId = nil
         state = .idle
-        hasPendingClipboard = false
         canReturnToReads = false
         // Back out to the library if there's anything to resume, else the paste
         // screen — so recents stay reachable, not just offered at cold launch.
@@ -741,6 +845,7 @@ final class ReaderViewModel {
     /// back-step.
     func replaySentence() {
         guard !tokens.isEmpty else { return }
+        if isReadingAloud { cancelReadAloudPlayback() }
         let from = min(max(0, currentIndex), tokens.count - 1)
         let target = SentenceNavigation.replayTarget(tokens: tokens, from: from)
         let reachedPrevious = tokens[target].sentenceIndex != tokens[from].sentenceIndex
@@ -762,6 +867,7 @@ final class ReaderViewModel {
     /// Forward motion is deliberate, so no landing ease.
     func skipSentence() {
         guard !tokens.isEmpty else { return }
+        if isReadingAloud { cancelReadAloudPlayback() }
         let from = min(max(0, currentIndex), tokens.count - 1)
         currentIndex = SentenceNavigation.skipTarget(tokens: tokens, from: from)
         if currentIndex != from { emitNavFlash(.skipSentence) }
@@ -796,6 +902,19 @@ final class ReaderViewModel {
     /// the *position*. A no-op with no text, on the idle/completed screens, or if a
     /// scrub is somehow already in flight.
     func beginScrub() {
+        if isReadingAloud {
+            guard hasText, !isScrubbing, state == .paused else { return }
+            let start = readAloudAudioCursorIndex ?? currentIndex
+            isScrubbing = true
+            readAloudScrubStartIndex = start
+            readAloudScrubMoved = false
+            readAloudSeekError = nil
+            readAloudFollowState = .previewing(start)
+            scrubQuarter = Int(displayedProgress * 4)
+            bumpRecenter()
+            haptics.prepare()
+            return
+        }
         guard hasText, !isScrubbing,
               state == .ready || state == .paused ||
               state == .precisionHeld || state == .cruisePlaying else { return }
@@ -825,6 +944,15 @@ final class ReaderViewModel {
             scrubQuarter = quarter
         }
 
+        if isReadingAloud {
+            if target != readAloudScrubStartIndex { readAloudScrubMoved = true }
+            guard readAloudPreviewIndex != target else { return }
+            readAloudFollowState = .previewing(target)
+            readAloudSeekError = nil
+            bumpRecenter()
+            return
+        }
+
         guard target != currentIndex else { return }
         currentIndex = target
         pausedRepositioned = true
@@ -839,6 +967,21 @@ final class ReaderViewModel {
         guard isScrubbing else { return }
         isScrubbing = false
         scrubQuarter = -1
+        if isReadingAloud {
+            let preview = readAloudPreviewIndex
+            let audio = readAloudAudioCursorIndex ?? currentIndex
+            let moved = readAloudScrubMoved
+            readAloudScrubStartIndex = nil
+            readAloudScrubMoved = false
+            // A tap or a landing effectively on the live word is not a decision:
+            // collapse straight back into follow mode without touching audio.
+            if !moved || preview.map({ abs($0 - audio) <= 1 }) != false {
+                readAloudFollowState = .following
+                readAloudSeekError = nil
+                bumpRecenter()
+            }
+            return
+        }
         // A scrub lands on a word; open its display unit from the top so phrase
         // mode never resumes mid-phrase.
         alignToPhraseStart()
@@ -865,6 +1008,11 @@ final class ReaderViewModel {
     /// Silent (no pause haptic): opening a scratchpad isn't a reading gesture.
     func overlayPresented() {
         resumeCruiseAfterOverlay = (state == .cruisePlaying)
+        if isReadingAloud {
+            cancelReadAloudPlayback()
+            notePaused()
+            saveProgress()
+        }
         if state == .cruisePlaying {
             cancelPlayback()
             mode = .precisionHeld
@@ -981,6 +1129,7 @@ final class ReaderViewModel {
     /// treating the ramp's own handoff as another fresh start.
     private func beginCruise() {
         guard state == .paused || state == .ready else { return }
+        if isReadingAloud { cancelReadAloudPlayback() }
         gentleStartEligible = false
         reactivateIfCompleted()
         planResumeGlide(resumingFromPause: state == .paused)
@@ -1022,6 +1171,7 @@ final class ReaderViewModel {
     /// call from a resumable state actually starts the engine.
     func startHolding() {
         guard state == .ready || state == .paused else { return }
+        if isReadingAloud { cancelReadAloudPlayback() }
         if state == .ready { gentleStartEligible = false }
         reactivateIfCompleted()
         planResumeGlide(resumingFromPause: state == .paused)
@@ -1042,10 +1192,17 @@ final class ReaderViewModel {
         haptics.tick(.pause)
     }
 
-    /// Halt playback when the app leaves the foreground (call, notification, app
-    /// switch) so it never advances through text you can't see. A fresh hold
-    /// resumes. Also a safety net if a drag is cancelled without an `onEnded`.
+    /// Halt visual RSVP playback when the app leaves the foreground (call,
+    /// notification, app switch) so it never advances through text the user can't
+    /// see. Narration is different: it is an audio session and deliberately keeps
+    /// playing under screen lock and across app switches, while still banking the
+    /// current word as a safe resume point.
     func pauseForBackground() {
+        if isReadingAloud {
+            discardReadAloudPreview(recenter: true)
+            saveProgress()
+            return
+        }
         guard state == .precisionHeld || state == .cruisePlaying else { return }
         cancelPlayback()
         mode = .precisionHeld
@@ -1090,10 +1247,11 @@ final class ReaderViewModel {
         pendingResume = (try? store?.mostRecentActive()) ?? nil
     }
 
-    /// Reload the library list from the store (newest-touched first). Called when
-    /// `ResumeView` appears and after a delete, so the displayed list tracks disk.
+    /// Reload both library tabs from the store. Recent stays intentionally bounded;
+    /// Pinned is complete so a kept read never disappears merely because it aged.
     func refreshRecents() {
         recents = (try? store?.recentReads(limit: 20)) ?? []
+        pinnedReads = (try? store?.pinnedReads()) ?? []
     }
 
     /// Open a stored read: restore its body, speed, and reading hand, and arm the
@@ -1117,7 +1275,6 @@ final class ReaderViewModel {
         let toks = result.readingTokens
         guard !toks.isEmpty else { return }
         pendingResume = nil
-        hasPendingClipboard = false
         canReturnToReads = false
         loadedText = item.body
         tokens = toks
@@ -1165,12 +1322,11 @@ final class ReaderViewModel {
         canReturnToReads = true
     }
 
-    /// Back out of the New Text create screen to the Reads home. Re-offers the most
-    /// recent resumable read, which routes `ContentView` back to the library. Only
-    /// invoked when `canReturnToReads` is set (we got here from Reads), so the
-    /// candidate is still on disk and the return always lands somewhere.
+    /// Back out of the New Text create screen to the Reads home. The route needs a
+    /// lead item, but it need not be active: an all-finished or pinned-only library
+    /// is still a real shelf the back button must return to.
     func returnToReads() {
-        refreshPendingResume()
+        pendingResume = (try? store?.recentReads(limit: 1))?.first ?? nil
         canReturnToReads = false
     }
 
@@ -1198,7 +1354,23 @@ final class ReaderViewModel {
         try? store?.updateReadTitle(id: item.id, title: newTitle, updatedAt: Date())
         refreshRecents()
         // Keep the resume candidate's title in sync if it was the one renamed.
-        if pendingResume?.id == item.id { refreshPendingResume() }
+        if pendingResume?.id == item.id, let store {
+            pendingResume = (try? store.readItem(id: item.id)) ?? nil
+        }
+    }
+
+    /// Toggle a note's durable membership in the Pinned tab. This does not bump
+    /// `updated_at`, so organizing the shelf never changes Recent ordering.
+    func togglePinned(_ item: ReadItem) {
+        guard let store else { return }
+        try? store.setReadPinned(id: item.id, isPinned: !item.isPinned)
+        refreshRecents()
+        // The hero card is backed by its own snapshot rather than `recents`.
+        // Refresh that snapshot in place so its pin button changes immediately,
+        // including when the shelf was opened from a completed read.
+        if pendingResume?.id == item.id {
+            pendingResume = (try? store.readItem(id: item.id)) ?? nil
+        }
     }
 
     /// Forget a read entirely from the library. If it was the resume candidate,
@@ -1206,7 +1378,13 @@ final class ReaderViewModel {
     func deleteRead(_ item: ReadItem) {
         try? store?.deleteReadItem(id: item.id)
         refreshRecents()
-        if pendingResume?.id == item.id { offerResumeOrIdle() }
+        if pendingResume?.id == item.id {
+            // A library opened from an all-finished history still needs a route
+            // anchor. Lead with the next newest item regardless of status; only
+            // leave the shelf when the library is genuinely empty.
+            pendingResume = recents.first
+            if pendingResume == nil { state = .idle }
+        }
     }
 
     // MARK: Resume glide (soft re-entry after a pause)
@@ -1264,6 +1442,8 @@ final class ReaderViewModel {
     /// the option is off). Cheap enough to run on every load/resume/toggle.
     private func rebuildPhrases() {
         phrasePacingCache = nil
+        latexSpans = LatexMarkup.spans(in: tokens)
+        latexSpanOfWord = LatexMarkup.wordToSpanMap(latexSpans, wordCount: tokens.count)
         guard phraseReading, !tokens.isEmpty else {
             phrases = []
             phraseOfWord = []
@@ -1284,10 +1464,23 @@ final class ReaderViewModel {
         currentPhraseIndex.map { phrases[$0] }
     }
 
+    /// The typeset expression containing the canonical cursor, if any. Math wins
+    /// over phrase grouping so an equation is always shown as one semantic unit.
+    var currentLatexSpan: LatexSpan? {
+        guard latexSpanOfWord.indices.contains(currentIndex) else { return nil }
+        let spanIndex = latexSpanOfWord[currentIndex]
+        guard latexSpans.indices.contains(spanIndex) else { return nil }
+        return latexSpans[spanIndex]
+    }
+
     /// Pull the cursor back to the start of its containing phrase, so a word-level
     /// seek (scrub, glide back-step, mode toggle) begins a display unit cleanly.
     /// Sentence starts are always phrase starts, so flicks are inherently aligned.
     private func alignToPhraseStart() {
+        if let latex = currentLatexSpan {
+            currentIndex = latex.tokenRange.lowerBound
+            return
+        }
         guard let phrase = currentPhrase else { return }
         currentIndex = phrase.wordRange.lowerBound
     }
@@ -1295,13 +1488,23 @@ final class ReaderViewModel {
     /// What the reading surface shows right now: the containing phrase in phrase
     /// mode, otherwise the word itself.
     var currentDisplayText: String? {
-        currentPhrase?.text ?? currentToken?.text
+        currentLatexSpan?.latex ?? currentPhrase?.text ?? currentToken?.text
+    }
+
+    /// Stable identity of the visible unit. During timestamp narration several
+    /// canonical cues may point into one equation; the formula should not flicker
+    /// or re-transition on every internal cue.
+    var currentDisplayIdentity: Int {
+        currentLatexSpan?.tokenRange.lowerBound
+            ?? currentPhrase?.wordRange.lowerBound
+            ?? currentIndex
     }
 
     /// Character count of the display unit's content word (its last member), when
     /// the unit is a multi-word phrase — the view mutes the leaders and gives the
     /// content word full ink. `nil` for single words, which render as word mode.
     var currentDisplayContentLength: Int? {
+        guard currentLatexSpan == nil else { return nil }
         guard let phrase = currentPhrase, phrase.wordRange.count > 1 else { return nil }
         return tokens[phrase.wordRange.upperBound - 1].text.count
     }
@@ -1342,10 +1545,20 @@ final class ReaderViewModel {
                 // The display unit is one word, or the containing phrase when
                 // phrase reading is on — every sentence takes the same total
                 // time either way.
-                let phraseIdx = self.currentPhraseIndex
-                let unitEnd = phraseIdx.map { self.phrases[$0].wordRange.upperBound - 1 }
+                let latex = self.currentLatexSpan
+                let phraseIdx = latex == nil ? self.currentPhraseIndex : nil
+                let unitEnd = latex.map { $0.tokenRange.upperBound - 1 }
+                    ?? phraseIdx.map { self.phrases[$0].wordRange.upperBound - 1 }
                     ?? self.currentIndex
-                let unitSeconds = phraseIdx.map { self.phraseDisplaySeconds($0) }
+                let unitSeconds = latex.map { span in
+                    span.tokenRange.reduce(0) { total, index in
+                        let part = self.tokens[index]
+                        return total + Pacing.secondsPerToken(
+                            band: self.band,
+                            multiplier: part.delayMultiplier,
+                            boundary: part.boundary)
+                    }
+                } ?? phraseIdx.map { self.phraseDisplaySeconds($0) }
                     ?? Pacing.secondsPerToken(band: self.band, multiplier: token.delayMultiplier,
                                               boundary: token.boundary)
                 let seconds = unitSeconds * self.nextGlideMultiplier()
@@ -1365,6 +1578,622 @@ final class ReaderViewModel {
                 self.advance(past: unitEnd)
             }
         }
+    }
+
+    // MARK: OpenAI read aloud (paused Threadline)
+
+    /// Toggle narration from the overflow menu. A second tap while OpenAI is
+    /// preparing audio or while audio is playing is an immediate stop.
+    func toggleReadAloud() {
+        if isReadingAloud { stopReadAloud() }
+        else { startReadAloud() }
+    }
+
+    func stopReadAloud() {
+        guard isReadingAloud else { return }
+        cancelReadAloudPlayback()
+        notePaused()
+        bumpRecenter()
+        saveProgress()
+        haptics.tick(.pause)
+    }
+
+    /// The reader moved the full-text viewport with a native prose scroll. Audio
+    /// keeps running, but automatic follow yields until they explicitly return.
+    func detachReadAloudView() {
+        guard isReadingAloud, !isScrubbing,
+              readAloudFollowState == .following else { return }
+        readAloudFollowState = .browsing
+    }
+
+    /// Abandon a browse or seek preview and put the prose back on the actual media
+    /// clock. This never touches playback time or play/pause state.
+    func returnToReadAloudCursor() {
+        guard isReadingAloud else { return }
+        discardReadAloudPreview(recenter: true)
+        haptics.tick(.recenter)
+    }
+
+    private func discardReadAloudPreview(recenter: Bool) {
+        readAloudSeekID = nil
+        readAloudSeekTask?.cancel()
+        readAloudSeekTask = nil
+        readAloudFollowState = .following
+        readAloudSeekError = nil
+        readAloudScrubStartIndex = nil
+        readAloudScrubMoved = false
+        if recenter { bumpRecenter() }
+    }
+
+    /// The large center transport control. Preparing audio can be cancelled;
+    /// once a player exists, pause/resume happens in place without discarding the
+    /// chunk or its measured word timeline.
+    func toggleReadAloudPlayback() {
+        switch readAloudStatus {
+        case .preparing:
+            stopReadAloud()
+        case .speaking:
+            guard let player = readAloudPlayer else { return }
+            player.pause()
+            readAloudStatus = .paused
+            saveProgress()
+            haptics.tick(.pause)
+            try? AVAudioSession.sharedInstance().setActive(
+                false, options: [.notifyOthersOnDeactivation])
+        case .paused:
+            guard let player = readAloudPlayer else { return }
+            let session = AVAudioSession.sharedInstance()
+            try? session.setActive(true)
+            player.enableRate = true
+            player.rate = Float(readAloudRate)
+            guard player.play() else { return }
+            readAloudStatus = .speaking
+            haptics.tick(.start)
+        case .idle, .failed:
+            break
+        }
+    }
+
+    /// Podcast-style replay over the current generated chunk. Audio and the
+    /// canonical token cursor seek together, so Threadline never waits for the
+    /// old forward cursor to catch up after a rewind.
+    func rewindReadAloud10Seconds() {
+        guard canRewindReadAloud, let player = readAloudPlayer else { return }
+        discardReadAloudPreview(recenter: false)
+        let target = max(0, player.currentTime - 10)
+        player.currentTime = target
+        if let cueIndex = SpeechTiming.cueIndex(at: target, in: readAloudCues) {
+            setReadAloudAudioCursor(readAloudCues[cueIndex].tokenIndex)
+        }
+        bumpRecenter()
+        saveProgress()
+        updateSystemPlaybackPresentation()
+        haptics.tick(.rewindAudio)
+    }
+
+    /// Commit the progress-preview token to the media clock. Loaded chunks seek
+    /// instantly; distant targets prepare in parallel while the old audio keeps
+    /// its current transport state, then swap only after the new chunk is ready.
+    func jumpReadAloudToPreview() {
+        guard isReadingAloud, let target = readAloudPreviewIndex,
+              tokens.indices.contains(target) else { return }
+        readAloudSeekError = nil
+
+        if let player = readAloudPlayer,
+           readAloudLoadedRange?.contains(target) == true,
+           let cueIndex = SpeechTiming.cueIndex(atOrAfter: target, in: readAloudCues),
+           readAloudCues.indices.contains(cueIndex) {
+            let cue = readAloudCues[cueIndex]
+            player.currentTime = cue.start
+            setReadAloudAudioCursor(cue.tokenIndex)
+            discardReadAloudPreview(recenter: true)
+            saveProgress()
+            updateSystemPlaybackPresentation()
+            haptics.tick(.seekAudio)
+            return
+        }
+
+        guard let provider = readAloudProvider,
+              let key = comprehension?.configuredAPIKey(), !key.isEmpty else { return }
+
+        readAloudSeekTask?.cancel()
+        let seekID = UUID()
+        readAloudSeekID = seekID
+        readAloudFollowState = .seeking(target)
+        let sourceTokens = tokens
+        readAloudSeekTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let chunk = try await provider.prepare(
+                    tokens: sourceTokens, from: target, apiKey: key)
+                try Task.checkCancellation()
+                guard self.readAloudSeekID == seekID,
+                      self.isReadingAloud,
+                      self.tokens.first?.id == sourceTokens.first?.id,
+                      self.tokens.count == sourceTokens.count else { return }
+                // Honor a pause/resume change made while the target prepared.
+                let shouldPlay = self.readAloudStatus != .paused
+                self.readAloudSeekTask = nil
+                self.readAloudSeekID = nil
+                self.replaceReadAloudSession(
+                    with: chunk, sourceTokens: sourceTokens,
+                    startingAt: target, shouldPlay: shouldPlay)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.readAloudSeekID == seekID else { return }
+                self.readAloudSeekTask = nil
+                self.readAloudSeekID = nil
+                if let player = self.readAloudPlayer {
+                    player.pause()
+                    self.readAloudStatus = .paused
+                    try? AVAudioSession.sharedInstance().setActive(
+                        false, options: [.notifyOthersOnDeactivation])
+                }
+                self.readAloudFollowState = .previewing(target)
+                self.readAloudSeekError = (error as? ReadAloudError)?.userMessage
+                    ?? ReadAloudError.apiError.userMessage
+                self.updateSystemPlaybackPresentation()
+            }
+        }
+    }
+
+    func slowerReadAloud() { stepReadAloudRate(by: -1) }
+    func fasterReadAloud() { stepReadAloudRate(by: 1) }
+
+    /// The rate readout in the compact transport is also a calm "home" control:
+    /// one tap returns narration to its natural cadence without making the user
+    /// walk back through several detents.
+    func resetReadAloudRate() {
+        guard isReadingAloud, readAloudRate != 1 else { return }
+        setReadAloudRate(1)
+    }
+
+    private func stepReadAloudRate(by delta: Int) {
+        guard isReadingAloud,
+              let current = Self.readAloudRates.firstIndex(of: readAloudRate) else { return }
+        let target = min(max(0, current + delta), Self.readAloudRates.count - 1)
+        guard target != current else { return }
+        setReadAloudRate(Self.readAloudRates[target])
+    }
+
+    private func setReadAloudRate(_ rate: Double) {
+        discardReadAloudPreview(recenter: true)
+        readAloudRate = rate
+        UserDefaults.standard.set(readAloudRate, forKey: "skim.readAloudRate")
+        readAloudPlayer?.enableRate = true
+        readAloudPlayer?.rate = Float(readAloudRate)
+        updateSystemPlaybackPresentation()
+        haptics.tick(.bandChange)
+    }
+
+    private func startReadAloud() {
+        guard readAloudProvider != nil,
+              let key = comprehension?.configuredAPIKey(),
+              !key.isEmpty, hasText, state == .ready || state == .paused else { return }
+
+        cancelPlayback()
+        gentleStartEligible = false
+        reactivateIfCompleted()
+        mode = .precisionHeld
+        state = .paused
+        notePaused()
+        bumpRecenter()
+        readAloudAudioCursorIndex = currentIndex
+        readAloudFollowState = .following
+        readAloudSeekError = nil
+        launchReadAloudSession(
+            sourceTokens: tokens, startingAt: currentIndex,
+            apiKey: key, initialChunk: nil, shouldPlay: true)
+    }
+
+    /// Replace a playing/preparing chunk only after its seek target is ready. The
+    /// prior engine is stopped at the swap boundary, not when preview begins.
+    private func replaceReadAloudSession(
+        with chunk: PreparedReadAloudChunk,
+        sourceTokens: [ReadingToken],
+        startingAt startIndex: Int,
+        shouldPlay: Bool
+    ) {
+        readAloudSessionID = nil
+        readAloudTask?.cancel()
+        readAloudTask = nil
+        readAloudPrefetchTask?.cancel()
+        readAloudPrefetchTask = nil
+        readAloudPlayer?.stop()
+        readAloudPlayer = nil
+        readAloudCues = []
+        readAloudLoadedRange = nil
+        canRewindReadAloud = false
+        setReadAloudAudioCursor(startIndex)
+        readAloudStatus = .preparing
+        guard let key = comprehension?.configuredAPIKey(), !key.isEmpty else {
+            readAloudFollowState = .previewing(startIndex)
+            readAloudSeekError = ReadAloudError.invalidKey.userMessage
+            return
+        }
+        launchReadAloudSession(
+            sourceTokens: sourceTokens, startingAt: startIndex,
+            apiKey: key, initialChunk: chunk, shouldPlay: shouldPlay)
+    }
+
+    private func launchReadAloudSession(
+        sourceTokens: [ReadingToken],
+        startingAt startIndex: Int,
+        apiKey: String,
+        initialChunk: PreparedReadAloudChunk?,
+        shouldPlay: Bool
+    ) {
+        guard let provider = readAloudProvider else { return }
+        let sessionID = UUID()
+        readAloudSessionID = sessionID
+        readAloudStatus = .preparing
+
+        readAloudTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                var playbackStart = startIndex
+                var chunk: PreparedReadAloudChunk
+                if let initialChunk {
+                    chunk = initialChunk
+                } else {
+                    chunk = try await provider.prepare(
+                        tokens: sourceTokens, from: startIndex, apiKey: apiKey)
+                }
+                var playOnMount = shouldPlay
+
+                while !Task.isCancelled, self.readAloudSessionID == sessionID {
+                    let nextStart = chunk.tokenRange.upperBound
+                    if nextStart < sourceTokens.count {
+                        self.readAloudPrefetchTask = Task {
+                            try await provider.prepare(
+                                tokens: sourceTokens, from: nextStart, apiKey: apiKey)
+                        }
+                    } else {
+                        self.readAloudPrefetchTask = nil
+                    }
+
+                    try await self.playReadAloudChunk(
+                        chunk, sourceTokens: sourceTokens,
+                        startingAt: playbackStart, sessionID: sessionID,
+                        shouldPlay: playOnMount)
+                    playOnMount = true
+                    guard !Task.isCancelled, self.readAloudSessionID == sessionID else { return }
+                    self.saveProgress()
+
+                    guard nextStart < sourceTokens.count else {
+                        self.finish()
+                        return
+                    }
+                    self.readAloudStatus = .preparing
+                    guard let prefetched = self.readAloudPrefetchTask else {
+                        throw ReadAloudError.apiError
+                    }
+                    chunk = try await prefetched.value
+                    self.readAloudPrefetchTask = nil
+                    playbackStart = nextStart
+                }
+            } catch is CancellationError {
+                return
+            } catch let error as ReadAloudError {
+                self.failReadAloud(error.userMessage, sessionID: sessionID)
+            } catch {
+                self.failReadAloud(ReadAloudError.apiError.userMessage, sessionID: sessionID)
+            }
+        }
+    }
+
+    private func playReadAloudChunk(
+        _ chunk: PreparedReadAloudChunk,
+        sourceTokens: [ReadingToken],
+        startingAt startIndex: Int,
+        sessionID: UUID,
+        shouldPlay: Bool
+    ) async throws {
+        let audioSession = AVAudioSession.sharedInstance()
+        // Own the system playback route while narration is engaged. A non-mixing
+        // playback session is what lets Skim become the active Now Playing app;
+        // `.spokenAudio` gives interruption and route policy the right semantics.
+        try audioSession.setCategory(.playback, mode: .spokenAudio)
+        try audioSession.setActive(true)
+
+        let player = try AVAudioPlayer(data: chunk.audio)
+        player.enableRate = true
+        player.rate = Float(readAloudRate)
+        player.prepareToPlay()
+        readAloudPlayer = player
+        let cues = SpeechTiming.cues(
+            tokens: sourceTokens[chunk.tokenRange],
+            transcript: chunk.transcript,
+            duration: player.duration)
+        readAloudCues = cues
+        readAloudLoadedRange = chunk.tokenRange
+        guard let initialCueCursor = SpeechTiming.cueIndex(
+            atOrAfter: startIndex, in: cues) else {
+            throw ReadAloudError.emptyAudio
+        }
+        player.currentTime = cues[initialCueCursor].start
+        setReadAloudAudioCursor(cues[initialCueCursor].tokenIndex)
+        canRewindReadAloud = true
+        let committedSeek = isReadAloudSeeking
+        if committedSeek {
+            readAloudFollowState = .following
+            readAloudSeekError = nil
+            bumpRecenter()
+            haptics.tick(.seekAudio)
+        }
+        if shouldPlay {
+            guard player.play() else { throw ReadAloudError.emptyAudio }
+            readAloudStatus = .speaking
+        } else {
+            readAloudStatus = .paused
+        }
+        updateSystemPlaybackPresentation()
+
+        var cueCursor = initialCueCursor
+        var lastObservedTime = player.currentTime
+        while true {
+            try Task.checkCancellation()
+            guard readAloudSessionID == sessionID else { throw CancellationError() }
+
+            if readAloudStatus == .paused {
+                try await Task.sleep(for: .milliseconds(30))
+                continue
+            }
+            guard player.isPlaying else {
+                if SpeechTiming.playbackReachedEnd(
+                    currentTime: player.currentTime,
+                    lastObservedTime: lastObservedTime,
+                    duration: player.duration) {
+                    break
+                }
+                throw ReadAloudError.playback
+            }
+            let time = player.currentTime
+            // A user replay deliberately moves AVAudioPlayer's clock backwards;
+            // reset the completion watermark with it instead of retaining a stale
+            // near-end value that could misclassify a later route stop as success.
+            if time + 0.5 < lastObservedTime {
+                lastObservedTime = time
+            } else {
+                lastObservedTime = max(lastObservedTime, time)
+            }
+            if let activeCue = SpeechTiming.cueIndex(at: time, in: cues) {
+                cueCursor = activeCue
+            }
+            if cues[cueCursor].start <= time,
+               readAloudAudioCursorIndex != cues[cueCursor].tokenIndex {
+                setReadAloudAudioCursor(cues[cueCursor].tokenIndex)
+            }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+
+        try Task.checkCancellation()
+        if let last = cues.last { setReadAloudAudioCursor(last.tokenIndex) }
+        readAloudPlayer = nil
+        readAloudCues = []
+        readAloudLoadedRange = nil
+        canRewindReadAloud = false
+        updateSystemPlaybackPresentation()
+    }
+
+    /// Move the real narration cursor and its canonical reader mirror together.
+    /// Preview code never calls this helper, which makes accidental persistence of
+    /// a browse target structurally difficult.
+    private func setReadAloudAudioCursor(_ index: Int) {
+        guard !tokens.isEmpty else { return }
+        let clamped = min(max(0, index), tokens.count - 1)
+        readAloudAudioCursorIndex = clamped
+        currentIndex = clamped
+    }
+
+    private func failReadAloud(_ message: String, sessionID: UUID) {
+        guard readAloudSessionID == sessionID else { return }
+        cancelReadAloudPlayback()
+        readAloudStatus = .failed(message)
+        bumpRecenter()
+        saveProgress()
+        readAloudFailureTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, self.readAloudStatus == .failed(message) else { return }
+            self.readAloudStatus = .idle
+            self.readAloudFailureTask = nil
+        }
+    }
+
+    private func cancelReadAloudPlayback() {
+        readAloudSessionID = nil
+        readAloudSeekID = nil
+        readAloudTask?.cancel()
+        readAloudTask = nil
+        readAloudPrefetchTask?.cancel()
+        readAloudPrefetchTask = nil
+        readAloudSeekTask?.cancel()
+        readAloudSeekTask = nil
+        readAloudFailureTask?.cancel()
+        readAloudFailureTask = nil
+        readAloudPlayer?.stop()
+        readAloudPlayer = nil
+        readAloudCues = []
+        readAloudLoadedRange = nil
+        readAloudAudioCursorIndex = nil
+        readAloudFollowState = .following
+        readAloudSeekError = nil
+        readAloudScrubStartIndex = nil
+        readAloudScrubMoved = false
+        isScrubbing = false
+        canRewindReadAloud = false
+        resumeReadAloudAfterInterruption = false
+        readAloudStatus = .idle
+        try? AVAudioSession.sharedInstance().setActive(
+            false, options: [.notifyOthersOnDeactivation])
+    }
+
+    // MARK: System Now Playing
+
+    /// Register only the commands Skim actually supports. iOS surfaces these on
+    /// the Lock Screen, in Control Center, and on connected headphones; unsupported
+    /// seek/track controls stay disabled so narration still feels like one focused
+    /// reading instrument rather than a generic music player.
+    private func configureSystemPlayback() {
+        let commands = MPRemoteCommandCenter.shared()
+
+        let playTarget = commands.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.readAloudStatus == .paused else { return }
+                self.toggleReadAloudPlayback()
+            }
+            return .success
+        }
+        remoteCommandTargets.append((commands.playCommand, playTarget))
+
+        let pauseTarget = commands.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.readAloudStatus == .speaking else { return }
+                self.toggleReadAloudPlayback()
+            }
+            return .success
+        }
+        remoteCommandTargets.append((commands.pauseCommand, pauseTarget))
+
+        let toggleTarget = commands.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.readAloudStatus == .speaking || self.readAloudStatus == .paused
+                else { return }
+                self.toggleReadAloudPlayback()
+            }
+            return .success
+        }
+        remoteCommandTargets.append((commands.togglePlayPauseCommand, toggleTarget))
+
+        let stopTarget = commands.stopCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.stopReadAloud() }
+            return .success
+        }
+        remoteCommandTargets.append((commands.stopCommand, stopTarget))
+
+        commands.skipBackwardCommand.preferredIntervals = [10]
+        let rewindTarget = commands.skipBackwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.rewindReadAloud10Seconds() }
+            return .success
+        }
+        remoteCommandTargets.append((commands.skipBackwardCommand, rewindTarget))
+
+        commands.nextTrackCommand.isEnabled = false
+        commands.previousTrackCommand.isEnabled = false
+        commands.skipForwardCommand.isEnabled = false
+        commands.skipBackwardCommand.isEnabled = false
+        commands.seekForwardCommand.isEnabled = false
+        commands.seekBackwardCommand.isEnabled = false
+        commands.changePlaybackPositionCommand.isEnabled = false
+        commands.changePlaybackRateCommand.isEnabled = false
+        updateSystemPlaybackPresentation()
+    }
+
+    /// Keep both command availability and Lock Screen metadata aligned with the
+    /// same state that drives the in-app transport. No duration is published: the
+    /// provider streams narration in prefetched chunks, and a fake per-chunk
+    /// scrubber would imply seeking Skim cannot honor.
+    private func updateSystemPlaybackPresentation() {
+        let commands = MPRemoteCommandCenter.shared()
+        commands.playCommand.isEnabled = readAloudStatus == .paused
+        commands.pauseCommand.isEnabled = readAloudStatus == .speaking
+        commands.togglePlayPauseCommand.isEnabled = readAloudStatus == .speaking
+            || readAloudStatus == .paused
+        commands.stopCommand.isEnabled = isReadingAloud
+        commands.skipBackwardCommand.isEnabled = canRewindReadAloud
+
+        guard isReadingAloud else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+
+        let storedTitle = currentTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = storedTitle.flatMap { $0.isEmpty ? nil : $0 } ?? "Reading in Skim"
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyArtist: "Skim",
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyPlaybackRate:
+                readAloudStatus == .speaking ? readAloudRate : 0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+        ]
+        // Pasted text can be private; never donate it as a system suggestion.
+        if #available(iOS 18.0, *) {
+            info[MPNowPlayingInfoPropertyExcludeFromSuggestions] = true
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    // MARK: Audio interruptions and routes
+
+    /// Calls/Siri pause and conditionally resume spoken audio; unplugging the
+    /// active output pauses and stays paused. These are system events, so they do
+    /// not fire user-action haptics or dismiss the narration instrument.
+    private func configureAudioSessionEvents() {
+        let center = NotificationCenter.default
+        let interruption = center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            Task { @MainActor [weak self] in
+                self?.handleAudioInterruption(typeRaw: rawType, optionsRaw: rawOptions)
+            }
+        }
+        audioSessionObservers.append(interruption)
+
+        let route = center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            Task { @MainActor [weak self] in
+                self?.handleAudioRouteChange(reasonRaw: rawReason)
+            }
+        }
+        audioSessionObservers.append(route)
+    }
+
+    private func handleAudioInterruption(typeRaw: UInt?, optionsRaw: UInt?) {
+        guard let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else {
+            return
+        }
+        switch type {
+        case .began:
+            if isReadingAloud { discardReadAloudPreview(recenter: true) }
+            resumeReadAloudAfterInterruption = readAloudStatus == .speaking
+            guard resumeReadAloudAfterInterruption else { return }
+            readAloudPlayer?.pause()
+            readAloudStatus = .paused
+            saveProgress()
+        case .ended:
+            defer { resumeReadAloudAfterInterruption = false }
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw ?? 0)
+            guard resumeReadAloudAfterInterruption, options.contains(.shouldResume),
+                  readAloudStatus == .paused, let player = readAloudPlayer else { return }
+            try? AVAudioSession.sharedInstance().setActive(true)
+            player.enableRate = true
+            player.rate = Float(readAloudRate)
+            if player.play() { readAloudStatus = .speaking }
+        @unknown default:
+            resumeReadAloudAfterInterruption = false
+        }
+    }
+
+    private func handleAudioRouteChange(reasonRaw: UInt?) {
+        guard let reasonRaw,
+              AVAudioSession.RouteChangeReason(rawValue: reasonRaw) == .oldDeviceUnavailable,
+              readAloudStatus == .speaking else { return }
+        discardReadAloudPreview(recenter: true)
+        resumeReadAloudAfterInterruption = false
+        readAloudPlayer?.pause()
+        readAloudStatus = .paused
+        saveProgress()
     }
 
     private func advance() { advance(past: currentIndex) }
@@ -1403,6 +2232,7 @@ final class ReaderViewModel {
     private func cancelPlayback() {
         playbackTask?.cancel()
         playbackTask = nil
+        cancelReadAloudPlayback()
         // Stopping the engine (pause, scrub, background, finish, new load) always
         // ends any auto-start ramp too — it only makes sense while reading forward.
         // Restart-in-place after a flick uses `startPlayback` directly, not this, so

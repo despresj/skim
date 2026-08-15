@@ -10,6 +10,8 @@ final class Haptics {
         case cruiseOn    // entered hands-free cruise
         case replaySentence          // flicked left — replaying the current sentence
         case replayPreviousSentence  // flicked left in the grace window — reached the sentence before
+        case rewindAudio             // narration jumped back ten seconds
+        case seekAudio               // narration committed to a scrub preview
         case skipSentence            // flicked right — skipped to the next sentence
         case finish      // reached the end
         case finishEcho  // the completion thread finished drawing — the finish's soft echo
@@ -63,6 +65,8 @@ final class Haptics {
                 try? await Task.sleep(for: .milliseconds(90))
                 self?.medium.impactOccurred(intensity: 0.7)
             }
+        case .rewindAudio: medium.impactOccurred(intensity: 0.55)
+        case .seekAudio:   medium.impactOccurred(intensity: 0.45)
         case .skipSentence: medium.impactOccurred(intensity: 0.5)
         case .finish:     heavy.impactOccurred()
         case .finishEcho: soft.impactOccurred(intensity: 0.6)

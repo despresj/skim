@@ -27,6 +27,8 @@ struct ComprehensionConsentView: View {
                 .padding(.top, 6)
             }
             .padding(24)
+            .frame(maxWidth: SkimLayout.compactColumnMaxWidth)
+            .frame(maxWidth: .infinity)
         }
         .presentationDetents([.medium])
         .presentationBackground { ReadingCanvas() }

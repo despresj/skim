@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Routes between the paste screen (no text) and the reading surface, with a soft
 /// crossfade + settle between screens instead of a hard swap.
@@ -34,8 +35,9 @@ struct ContentView: View {
             }
         }
         .animation(.easeOut(duration: 0.25), value: route)
-        // Keep the reading screen lit while engaged with the thumb.
-        .persistentSystemOverlays(.hidden)
+        // Preserve the iPhone instrument's immersive surface, but leave iPad's
+        // multitasking controls available for Split View and Stage Manager.
+        .persistentSystemOverlays(systemOverlayVisibility)
         // The theme identity boundary: every `Color.reading*` accessor resolves
         // the live theme at render time, so keying the whole surface on it turns
         // a theme change into one instant, everywhere-at-once repaint.
@@ -52,5 +54,9 @@ struct ContentView: View {
 
     private var screenTransition: AnyTransition {
         .opacity.combined(with: .scale(scale: 0.98))
+    }
+
+    private var systemOverlayVisibility: Visibility {
+        UIDevice.current.userInterfaceIdiom == .pad ? .automatic : .hidden
     }
 }

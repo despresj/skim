@@ -29,6 +29,8 @@ struct ReviewView: View {
                     .padding(.horizontal, 24)
                     .padding(.top, 8)
             }
+            .frame(maxWidth: SkimLayout.readerColumnMaxWidth)
+            .frame(maxWidth: .infinity)
         }
     }
 

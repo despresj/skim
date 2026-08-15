@@ -10,9 +10,22 @@ struct ResumeView: View {
     let viewModel: ReaderViewModel
     let candidate: ReadItem
 
+    private enum ShelfTab: String, CaseIterable {
+        case recent = "Recent"
+        case pinned = "Pinned"
+
+        var systemImage: String {
+            switch self {
+            case .recent: return "clock"
+            case .pinned: return "pin.fill"
+            }
+        }
+    }
+
     /// The read currently being renamed (drives the rename alert), plus its working title.
     @State private var renaming: ReadItem?
     @State private var renameDraft = ""
+    @State private var selectedTab: ShelfTab = .recent
 
     /// Recent reads other than the hero candidate (which already has its own card).
     private var others: [ReadItem] {
@@ -28,24 +41,21 @@ struct ResumeView: View {
                     .padding(.top, 28)
                     .padding(.horizontal, 28)
 
-                resumeCard
-                    .padding(.top, 20)
-                    .padding(.horizontal, 24)
+                shelfContent
 
-                if others.isEmpty {
-                    Spacer()
-                } else {
-                    recentsHeader
-                        .padding(.top, 28)
-                        .padding(.horizontal, 30)
-                    recentsList
-                }
+                // Keep library switching beside the primary bottom action so
+                // both tabs stay comfortably within thumb reach.
+                tabBar
+                    .padding(.horizontal, 24)
+                    .padding(.top, 8)
 
                 newTextButton
                     .padding(.horizontal, 24)
                     .padding(.top, 8)
                     .padding(.bottom, 8)
             }
+            .frame(maxWidth: SkimLayout.shelfColumnMaxWidth)
+            .frame(maxWidth: .infinity)
         }
         .onAppear { viewModel.refreshRecents() }
         .overlay(alignment: .topLeading) {
@@ -65,6 +75,18 @@ struct ResumeView: View {
                 if let item = renaming { viewModel.renameRead(item, title: renameDraft) }
                 renaming = nil
             }
+        }
+    }
+
+    @ViewBuilder
+    private var shelfContent: some View {
+        switch selectedTab {
+        case .recent:
+            recentShelf
+                .transition(.opacity)
+        case .pinned:
+            pinnedShelf
+                .transition(.opacity)
         }
     }
 
@@ -108,6 +130,38 @@ struct ResumeView: View {
         .frame(maxWidth: .infinity)
     }
 
+    // MARK: Shelf tabs
+
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(ShelfTab.allCases, id: \.self) { tab in
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { selectedTab = tab }
+                } label: {
+                    Label(tab.rawValue, systemImage: tab.systemImage)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(selectedTab == tab
+                            ? Color.readingForeground
+                            : Color.readingMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background {
+                            if selectedTab == tab {
+                                Capsule()
+                                    .fill(Color.readingAccent.opacity(0.14))
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("resume.tab.\(tab.rawValue.lowercased())")
+                .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Color.readingSurface, in: Capsule())
+        .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
+    }
+
     // MARK: Resume hero card
 
     private var resumeCard: some View {
@@ -118,8 +172,8 @@ struct ResumeView: View {
                     .foregroundStyle(Color.readingForeground)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    // Leave room for the corner delete button on the title's line.
-                    .padding(.leading, 34)
+                    // Leave room for the corner delete and pin buttons.
+                    .padding(.horizontal, 34)
 
                 ProgressBar(fraction: ReadProgress.fraction(candidate))
 
@@ -145,22 +199,69 @@ struct ResumeView: View {
             ArmedDeleteButton { viewModel.deleteRead(candidate) }
                 .padding(10)
         }
+        .overlay(alignment: .topTrailing) {
+            PinButton(item: candidate) { viewModel.togglePinned(candidate) }
+                .padding(10)
+        }
     }
 
-    // MARK: Recents
+    // MARK: Recent / Pinned shelves
 
-    private var recentsHeader: some View {
+    private var recentShelf: some View {
+        VStack(spacing: 0) {
+            resumeCard
+                .padding(.top, 16)
+                .padding(.horizontal, 24)
+
+            if others.isEmpty {
+                Spacer(minLength: 24)
+            } else {
+                shelfLabel("More recent")
+                    .padding(.top, 24)
+                    .padding(.horizontal, 30)
+                readList(others)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pinnedShelf: some View {
+        if viewModel.pinnedReads.isEmpty {
+            VStack(spacing: 10) {
+                Spacer()
+                Image(systemName: "pin")
+                    .font(.system(size: 25, weight: .medium))
+                    .foregroundStyle(Color.readingAccent)
+                Text("No pinned notes yet")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.readingForeground)
+                Text("Tap the pin beside any note to keep it here.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.readingMuted)
+                    .multilineTextAlignment(.center)
+                Spacer()
+            }
+            .padding(.horizontal, 40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("resume.pinned.empty")
+        } else {
+            readList(viewModel.pinnedReads)
+                .padding(.top, 8)
+        }
+    }
+
+    private func shelfLabel(_ title: String) -> some View {
         HStack {
-            Text("Recent")
-                .font(.system(size: 14, weight: .semibold))
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.readingMuted)
             Spacer()
         }
     }
 
-    private var recentsList: some View {
+    private func readList(_ items: [ReadItem]) -> some View {
         List {
-            ForEach(others) { item in
+            ForEach(items) { item in
                 HStack(spacing: 4) {
                     ArmedDeleteButton { viewModel.deleteRead(item) }
 
@@ -168,9 +269,18 @@ struct ResumeView: View {
                         RecentRow(item: item, estimate: viewModel.readTimeEstimate(for: item))
                     }
                     .buttonStyle(.plain)
+
+                    PinButton(item: item) { viewModel.togglePinned(item) }
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Color.readingBorder)
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    Button { viewModel.togglePinned(item) } label: {
+                        Label(item.isPinned ? "Unpin" : "Pin",
+                              systemImage: item.isPinned ? "pin.slash" : "pin")
+                    }
+                    .tint(Color.readingAccent)
+                }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) { viewModel.deleteRead(item) } label: {
                         Label("Delete", systemImage: "trash")
@@ -193,7 +303,30 @@ struct ResumeView: View {
             Label("New text", systemImage: "doc.on.clipboard")
         }
         .buttonStyle(SecondaryPillStyle())
+        .accessibilityIdentifier("resume.new-text")
     }
+}
+
+/// The always-visible library affordance: an outline pin adds a note to the
+/// Pinned tab; the filled pin removes it. Kept at a comfortable 40-point target.
+private struct PinButton: View {
+    let item: ReadItem
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            Image(systemName: item.isPinned ? "pin.fill" : "pin")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(item.isPinned ? Color.readingAccent : Color.readingMuted)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.isPinned ? "Unpin \(title)" : "Pin \(title)")
+        .accessibilityIdentifier("resume.pin.\(item.id)")
+    }
+
+    private var title: String { item.title ?? "Untitled" }
 }
 
 /// One recent read in the list: title, then a muted "progress · time · source"
@@ -243,7 +376,7 @@ private struct ArmedDeleteButton: View {
             Image(systemName: "trash")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(showRed ? Color.red : Color.readingMuted)
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

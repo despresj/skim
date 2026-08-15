@@ -758,6 +758,7 @@ do {
     expectEqual(try store.mostRecentActive()?.id, "r2", "most-recent-active is the latest active read")
     expectEqual(try store.readItem(id: "r1")?.body, "alpha beta gamma", "body round-trips intact")
     expectEqual(try store.readItem(id: "r2")?.source, ReadSource.file, "source enum round-trips")
+    expectEqual(try store.pinnedReads().count, 0, "new reads begin unpinned")
 
     // Advancing r1's position bumps updated_at, so it floats to the top of recents.
     try store.updatePosition(id: "r1", tokenIndex: 2, wpm: 500, readingHand: "left",
@@ -767,6 +768,19 @@ do {
     expectEqual(r1?.lastWpm, 500, "position update persists wpm")
     expectEqual(r1?.readingHand, "left", "position update persists reading hand")
     expectEqual(try store.recentReads(limit: 10).map(\.id), ["r1", "r2"], "a position update refloats the read")
+
+    // Pinning is durable shelf organization, not reading activity: it must not
+    // rewrite recency, and the dedicated query returns only pinned rows.
+    let r1UpdatedAt = r1?.updatedAt
+    try store.setReadPinned(id: "r2", isPinned: true)
+    try store.setReadPinned(id: "r1", isPinned: true)
+    expectEqual(try store.pinnedReads().map(\.id), ["r1", "r2"],
+                "pinned reads retain reading-recency order")
+    expectEqual(try store.readItem(id: "r1")?.isPinned, true, "pin state round-trips")
+    expectEqual(try store.readItem(id: "r1")?.updatedAt, r1UpdatedAt,
+                "pinning does not change recent ordering timestamps")
+    try store.setReadPinned(id: "r1", isPinned: false)
+    expectEqual(try store.pinnedReads().map(\.id), ["r2"], "unpin removes only that read from Pinned")
 
     try store.updateReadTitle(id: "r1", title: "Renamed read", updatedAt: t2)
     expectEqual(try store.readItem(id: "r1")?.title, "Renamed read", "renaming a read persists the new title")
@@ -2015,6 +2029,102 @@ do {
     expect(ok && !result.tokens.isEmpty, "anchor round-trips to its own token index")
 }
 
+print("\nLaTeX markup — display grouping without re-segmentation")
+do {
+    let source = #"\epsilon and $x + y$ then \[\frac{a}{b}\]."#
+    let stripped = Markdown.strip(source)
+    expect(stripped.contains(#"\[\frac{a}{b}\]"#),
+           "Markdown cleanup preserves LaTeX bracket delimiters")
+    let tokens = Tokenizer.tokenize(stripped)
+    let spans = LatexMarkup.spans(in: tokens)
+    expectEqual(tokens.map(\.text),
+                [#"\epsilon"#, "and", "$x", "+", "y$", "then", #"\[\frac{a}{b}\]."#],
+                "LaTeX recognition leaves durable whitespace tokens unchanged")
+    expectEqual(spans.count, 3, "bare, inline, and display expressions are recognized")
+    expectEqual(spans[0].latex, #"\epsilon"#, "standalone Greek command is preserved")
+    expectEqual(spans[1].tokenRange, 2..<5, "spaced inline formula groups across tokens")
+    expectEqual(spans[1].latex, "x + y", "inline delimiters are removed from rendered math")
+    expectEqual(spans[2].latex, #"\frac{a}{b}"#, "display formula keeps nested LaTeX")
+    expectEqual(spans[2].suffix, ".", "sentence punctuation stays outside the formula")
+    expect(spans[2].isDisplay, "bracket-delimited formula uses display style")
+
+    let map = LatexMarkup.wordToSpanMap(spans, wordCount: tokens.count)
+    expectEqual(Array(map[2...4]), [1, 1, 1], "every formula token maps to its display span")
+}
+do {
+    let tokens = Tokenizer.tokenize("The price is $250 today.")
+    expect(LatexMarkup.spans(in: tokens).isEmpty,
+           "an unmatched currency marker is not treated as LaTeX")
+}
+
+print("\nSpeechTiming — narration tracker alignment")
+do {
+    let tokens = Tokenizer.tokenize("Hello, well-known world. Twenty readers remain.")
+    let transcript = [
+        TranscribedWordTiming(word: "Hello", start: 0.10, end: 0.45),
+        TranscribedWordTiming(word: "well", start: 0.55, end: 0.75),
+        TranscribedWordTiming(word: "known", start: 0.75, end: 1.05),
+        TranscribedWordTiming(word: "world", start: 1.10, end: 1.55),
+        // The source's "Twenty" intentionally has no match: it must be
+        // interpolated between the measured words around it.
+        TranscribedWordTiming(word: "readers", start: 2.10, end: 2.55),
+        TranscribedWordTiming(word: "remain", start: 2.60, end: 3.10),
+    ]
+    let cues = SpeechTiming.cues(tokens: tokens[...], transcript: transcript, duration: 3.3)
+    expectEqual(cues.map(\.tokenIndex), Array(tokens.indices), "one cue preserves every canonical token index")
+    expectClose(cues[0].start, 0.10, "exact transcript word anchors its real start")
+    expectClose(cues[1].start, 0.55, "split transcript words anchor one hyphenated source token")
+    expect(cues[3].start >= cues[2].end && cues[3].end <= cues[4].start,
+           "unmatched source word interpolates between surrounding timestamps")
+    expect(zip(cues, cues.dropFirst()).allSatisfy { $0.start <= $1.start },
+           "cue starts are monotonic")
+    expectEqual(SpeechTiming.cueIndex(atOrAfter: 3, in: cues), 3,
+                "cached playback seeks to the persisted token cue")
+    expectEqual(SpeechTiming.cueIndex(at: 0.70, in: cues), 1,
+                "media-time lookup selects the active measured cue")
+    expectEqual(SpeechTiming.cueIndex(at: 0.12, in: cues), 0,
+                "media-time lookup moves backward after a rewind")
+    expect(SpeechTiming.playbackReachedEnd(
+        currentTime: 0, lastObservedTime: 6.504, duration: 6.504),
+        "MP3 completion survives AVAudioPlayer resetting currentTime to zero")
+    expect(!SpeechTiming.playbackReachedEnd(
+        currentTime: 0, lastObservedTime: 2.0, duration: 6.504),
+        "an early playback stop is not mistaken for natural completion")
+}
+do {
+    let tokens = Tokenizer.tokenize("One, two three.")
+    let cues = SpeechTiming.cues(tokens: tokens[...], transcript: [], duration: 2.4)
+    expectEqual(cues.count, tokens.count, "duration fallback still covers every token")
+    expectClose(cues.first?.start ?? -1, 0, "duration fallback begins with the audio")
+    expectClose(cues.last?.end ?? -1, 2.4, "duration fallback ends with the audio")
+    expect(cues[0].end < cues[1].end && cues[1].end < cues[2].end,
+           "duration fallback advances through the whole chunk")
+}
+
+print("\nReadAloudChunking — stable cache boundaries")
+do {
+    let text = [
+        "Alpha one. Alpha two.",
+        "Beta one. Beta two.",
+        "Gamma one. Gamma two.",
+        "Delta one. Delta two.",
+        "Epsilon one. Epsilon two.",
+    ].joined(separator: "\n\n")
+    let tokens = Tokenizer.tokenize(text)
+    let ranges = ReadAloudChunking.ranges(tokens: tokens, maxCharacters: 10_000)
+    expect(ranges.count >= 2, "paragraph-bounded narration creates multiple chunks")
+    expectEqual(ranges.first?.lowerBound, 0, "narration partition begins at the document start")
+    expectEqual(ranges.last?.upperBound, tokens.count, "narration partition covers the document end")
+    expect(zip(ranges, ranges.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound },
+           "narration chunks are contiguous")
+
+    if let first = ranges.first, first.count > 1 {
+        let resumed = ReadAloudChunking.range(containing: first.lowerBound + 1, tokens: tokens,
+                                               maxCharacters: 10_000)
+        expectEqual(resumed, first, "mid-chunk resume reuses the document-relative chunk")
+    }
+}
+
 print("\nSkimStore position durability")
 do {
     // New columns round-trip through upsert, updatePosition, and the row mapper.
@@ -2023,10 +2133,12 @@ do {
     var item = ReadItem(body: "alpha beta gamma", source: .manual, wordCount: 3, createdAt: now, updatedAt: now)
     item.tokenizerVersion = 1
     item.lastCharOffset = 6
+    item.isPinned = true
     try store.upsertReadItem(item)
     var loaded = try store.readItem(id: item.id)
     expectEqual(loaded?.tokenizerVersion, 1, "upsert stores tokenizer_version")
     expectEqual(loaded?.lastCharOffset, 6, "upsert stores last_char_offset")
+    expectEqual(loaded?.isPinned, true, "upsert stores pinned state")
 
     try store.updatePosition(id: item.id, tokenIndex: 2, wpm: 425, readingHand: "left",
                              charOffset: 11, tokenizerVersion: 1, updatedAt: now.addingTimeInterval(1))
@@ -2051,6 +2163,11 @@ do {
     expectEqual(loaded?.lastTokenIndex, 7, "legacy row keeps its token index")
     expectEqual(loaded?.tokenizerVersion, 0, "legacy row migrates with tokenizer_version 0")
     expectEqual(loaded?.lastCharOffset, -1, "legacy row migrates with last_char_offset -1")
+    expectEqual(loaded?.isPinned, false, "legacy row migrates as unpinned")
+
+    try store.setReadPinned(id: "legacy-row", isPinned: true)
+    expectEqual(try store.pinnedReads().map(\.id), ["legacy-row"],
+                "migrated row accepts pinned-state writes")
 
     try store.updatePosition(id: "legacy-row", tokenIndex: 9, wpm: 400, readingHand: "right",
                              charOffset: 42, tokenizerVersion: 1, updatedAt: Date())

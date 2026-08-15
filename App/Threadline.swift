@@ -22,6 +22,10 @@ struct Threadline: View {
     /// Fixed viewport height — sized by the caller so the block never collides with
     /// the pivot word up top or the progress cluster below.
     let height: CGFloat
+    /// Ready-state context is decorative, so it hides the native scroll bar;
+    /// paused inspection keeps it as a useful affordance.
+    let showsScrollIndicator: Bool
+    let centersText: Bool
     /// A still press-and-hold crossed the read gate: start reading.
     let onHoldRead: () -> Void
     /// The read-initiating hold lifted: pause.
@@ -33,16 +37,47 @@ struct Threadline: View {
     /// itself now lives outside this view, beside the prose — never over the text.
     let onOffCenterChange: (Bool) -> Void
 
+    init(
+        viewModel: ReaderViewModel,
+        height: CGFloat,
+        showsScrollIndicator: Bool = true,
+        centersText: Bool = false,
+        onHoldRead: @escaping () -> Void,
+        onRelease: @escaping () -> Void,
+        onCruiseToggle: @escaping () -> Void,
+        onOffCenterChange: @escaping (Bool) -> Void
+    ) {
+        self.viewModel = viewModel
+        self.height = height
+        self.showsScrollIndicator = showsScrollIndicator
+        self.centersText = centersText
+        self.onHoldRead = onHoldRead
+        self.onRelease = onRelease
+        self.onCruiseToggle = onCruiseToggle
+        self.onOffCenterChange = onOffCenterChange
+    }
+
     var body: some View {
-        ThreadlineTextView(
-            tokens: viewModel.tokens,
-            activeIndex: viewModel.currentIndex,
-            recenterKey: viewModel.contextRecenterTick,
-            onHoldRead: onHoldRead,
-            onRelease: onRelease,
-            onCruiseToggle: onCruiseToggle,
-            onOffCenterChange: onOffCenterChange
-        )
+        GeometryReader { geo in
+            ThreadlineTextView(
+                tokens: viewModel.tokens,
+                latexSpans: viewModel.latexSpans,
+                activeIndex: viewModel.threadlineHighlightedIndex,
+                scrollTargetIndex: viewModel.threadlineScrollTargetIndex,
+                previewIndex: viewModel.readAloudPreviewIndex,
+                recenterKey: viewModel.contextRecenterTick,
+                followsActiveIndex: viewModel.isReadAloudFollowingAudio,
+                allowsReadingGestures: !viewModel.isReadingAloud,
+                showsScrollIndicator: showsScrollIndicator,
+                centersText: centersText,
+                containerWidth: geo.size.width,
+                onHoldRead: onHoldRead,
+                onRelease: onRelease,
+                onCruiseToggle: onCruiseToggle,
+                onManualScroll: viewModel.detachReadAloudView,
+                onOffCenterChange: onOffCenterChange
+            )
+        }
         .frame(maxWidth: .infinity)
         .frame(height: height)
         // Soft top/bottom dissolve so the outer lines melt into the reading space
@@ -70,13 +105,29 @@ struct Threadline: View {
 /// center precisely.
 private struct ThreadlineTextView: UIViewRepresentable {
     let tokens: [ReadingToken]
+    let latexSpans: [LatexSpan]
     let activeIndex: Int
+    /// Token the viewport should center on after a discrete recenter request. A
+    /// narration scrub uses its preview here while `activeIndex` stays on audio.
+    let scrollTargetIndex: Int
+    /// Optional non-authoritative narration preview, drawn as a quiet underline
+    /// rather than the vermillion spoken-word highlight.
+    let previewIndex: Int?
     /// Bumped by the view model on each pause/scrub/flick/locator-tap; the window
     /// re-centers on the active word only when this changes.
     let recenterKey: Int
+    /// Narration owns the cursor while it is speaking, so the viewport follows an
+    /// active word that reaches the comfort-band edge. Normal paused inspection
+    /// remains free-scrolling and still recenters only on `recenterKey` bumps.
+    let followsActiveIndex: Bool
+    let allowsReadingGestures: Bool
+    let showsScrollIndicator: Bool
+    let centersText: Bool
+    let containerWidth: CGFloat
     let onHoldRead: () -> Void
     let onRelease: () -> Void
     let onCruiseToggle: () -> Void
+    let onManualScroll: () -> Void
     let onOffCenterChange: (Bool) -> Void
 
     // Tunables (see plan Global Constraints).
@@ -88,7 +139,11 @@ private struct ThreadlineTextView: UIViewRepresentable {
 
     // Calm, rounded body type matching the reading surface. Scaled for Dynamic Type.
     private static func font(bold: Bool) -> UIFont {
-        let base = UIFont.systemFont(ofSize: 18, weight: bold ? .semibold : .regular)
+        // Keep identical font metrics for every emphasis tier. Swapping the
+        // active word to semibold changes glyph advances and can re-wrap the
+        // paragraph as narration moves. A negative stroke below supplies the
+        // visual weight without changing layout.
+        let base = UIFont.systemFont(ofSize: 18, weight: .regular)
         let rounded = base.fontDescriptor.withDesign(.rounded).map {
             UIFont(descriptor: $0, size: 18)
         } ?? base
@@ -115,8 +170,11 @@ private struct ThreadlineTextView: UIViewRepresentable {
     /// recompute the active range's on-screen position as the user scrolls.
     final class Coordinator: NSObject, UITextViewDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var signature = ""
+        var latexAppearance = ""
         var map = ReadingContext.ProseMap(text: "", ranges: [])
         var previousSentence: NSRange?
+        var previousActive: NSRange?
+        var previousPreview: NSRange?
         var lastRecenterKey = Int.min
         var lastActiveIndex = Int.min
         /// Range currently highlighted active — its rect drives off-center detection.
@@ -146,11 +204,14 @@ private struct ThreadlineTextView: UIViewRepresentable {
         var onHoldRead: () -> Void = {}
         var onRelease: () -> Void = {}
         var onCruiseToggle: () -> Void = {}
+        var onManualScroll: () -> Void = {}
         var onOffCenterChange: (Bool) -> Void = { _ in }
         var recenterBias: CGFloat = 0.40
         var comfortLow: CGFloat = 0.20
         var comfortHigh: CGFloat = 0.60
         weak var textView: UITextView?
+        weak var longPress: UILongPressGestureRecognizer?
+        weak var doubleTap: UITapGestureRecognizer?
 
         @objc func handleLongPress(_ gr: UILongPressGestureRecognizer) {
             switch gr.state {
@@ -177,6 +238,8 @@ private struct ThreadlineTextView: UIViewRepresentable {
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             lastScrollActivity = ProcessInfo.processInfo.systemUptime
+            let detach = onManualScroll
+            DispatchQueue.main.async { detach() }
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -199,18 +262,27 @@ private struct ThreadlineTextView: UIViewRepresentable {
         /// Where the active word's vertical mid-point sits in the viewport (0 = top,
         /// 1 = bottom); off-center when it leaves the comfort band or scrolls away.
         func updateOffCenter() {
+            guard let off = activeIsOutsideComfort() else { return }
+            if off != reportedOffCenter {
+                reportedOffCenter = off
+                // UITextView can report a scroll synchronously while SwiftUI is
+                // updating this representable (for example, after a text-storage
+                // highlight edit). Defer the binding write to the next main turn
+                // so narration never mutates SwiftUI state inside view rendering.
+                let report = onOffCenterChange
+                DispatchQueue.main.async { report(off) }
+            }
+        }
+
+        func activeIsOutsideComfort() -> Bool? {
             guard let tv = textView, tv.bounds.height > 0,
-                  activeRange.location != NSNotFound else { return }
+                  activeRange.location != NSNotFound else { return nil }
             let layout = tv.layoutManager
             let glyphRange = layout.glyphRange(forCharacterRange: activeRange, actualCharacterRange: nil)
             var rect = layout.boundingRect(forGlyphRange: glyphRange, in: tv.textContainer)
             rect.origin.y += tv.textContainerInset.top
             let frac = (rect.midY - tv.contentOffset.y) / tv.bounds.height
-            let off = frac < comfortLow || frac > comfortHigh
-            if off != reportedOffCenter {
-                reportedOffCenter = off
-                onOffCenterChange(off)
-            }
+            return frac < comfortLow || frac > comfortHigh
         }
 
         // Let the scroll view's pan run alongside our recognizers.
@@ -233,11 +305,12 @@ private struct ThreadlineTextView: UIViewRepresentable {
         let textView = UITextView(frame: .zero, textContainer: container)
         textView.isEditable = false
         textView.isSelectable = false
+        textView.accessibilityIdentifier = "reader.threadline"
         // Interactive + natively scrollable: this is what buys momentum/bounce.
         textView.isUserInteractionEnabled = true
         textView.isScrollEnabled = true
         textView.alwaysBounceVertical = true
-        textView.showsVerticalScrollIndicator = true
+        textView.showsVerticalScrollIndicator = showsScrollIndicator
         textView.indicatorStyle = .white
         textView.delaysContentTouches = false
         textView.backgroundColor = .clear
@@ -256,12 +329,14 @@ private struct ThreadlineTextView: UIViewRepresentable {
         longPress.minimumPressDuration = Self.minHoldToRead
         longPress.allowableMovement = Self.holdAllowableMovement
         longPress.delegate = coord
+        coord.longPress = longPress
         textView.addGestureRecognizer(longPress)
 
         // Double-tap → Cruise. A clean quick double tap won't trip the longer press.
         let doubleTap = UITapGestureRecognizer(target: coord, action: #selector(Coordinator.handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
         doubleTap.delegate = coord
+        coord.doubleTap = doubleTap
         textView.addGestureRecognizer(doubleTap)
 
         return textView
@@ -273,20 +348,46 @@ private struct ThreadlineTextView: UIViewRepresentable {
         coord.onHoldRead = onHoldRead
         coord.onRelease = onRelease
         coord.onCruiseToggle = onCruiseToggle
+        coord.onManualScroll = onManualScroll
         coord.onOffCenterChange = onOffCenterChange
         coord.recenterBias = Self.recenterBias
         coord.comfortLow = Self.comfortLow
         coord.comfortHigh = Self.comfortHigh
+        textView.showsVerticalScrollIndicator = showsScrollIndicator
+        coord.longPress?.isEnabled = allowsReadingGestures
+        coord.doubleTap?.isEnabled = allowsReadingGestures
+        let activeLatex = latexSpans.first { $0.tokenRange.contains(activeIndex) }
+        textView.accessibilityValue = activeLatex?.latex
+            ?? (tokens.indices.contains(activeIndex) ? tokens[activeIndex].text : nil)
+        textView.accessibilityHint = activeLatex == nil ? nil : "Typeset math"
 
-        // Rebuild the prose + ranges only when the token set changes.
+        // Rebuild prose/ranges when the token set changes. When math is present,
+        // also redraw only as its sentence/active span changes: text attributes
+        // recolor live, while a typeset attachment's ink is baked into its image.
         let signature = "\(tokens.first?.id.uuidString ?? "")#\(tokens.count)"
-        if signature != coord.signature {
+        let activeSentence = tokens.indices.contains(activeIndex)
+            ? tokens[activeIndex].sentenceIndex : -1
+        let activeSpan = latexSpans.firstIndex { $0.tokenRange.contains(activeIndex) } ?? -1
+        let attachmentWidth = max(120, containerWidth - 6)
+        let latexAppearance = latexSpans.isEmpty
+            ? "none"
+            : "\(activeSentence)#\(activeSpan)#\(Int(attachmentWidth.rounded()))"
+        let documentChanged = signature != coord.signature
+        if documentChanged || latexAppearance != coord.latexAppearance {
             coord.signature = signature
-            coord.map = ReadingContext.proseMap(tokens)
+            coord.latexAppearance = latexAppearance
+            let rendered = baseAttributed(
+                tokens: tokens,
+                latexSpans: latexSpans,
+                activeIndex: activeIndex,
+                maxAttachmentWidth: attachmentWidth)
+            coord.map = rendered.map
             coord.previousSentence = nil
+            coord.previousActive = nil
+            coord.previousPreview = nil
             coord.lastActiveIndex = Int.min
-            coord.lastRecenterKey = Int.min
-            textView.textStorage.setAttributedString(baseAttributed(coord.map.text))
+            if documentChanged { coord.lastRecenterKey = Int.min }
+            textView.textStorage.setAttributedString(rendered.text)
         }
 
         guard coord.map.ranges.indices.contains(activeIndex) else { return }
@@ -302,6 +403,10 @@ private struct ThreadlineTextView: UIViewRepresentable {
             let sentence = sentenceRange(activeIndex: activeIndex, map: coord.map)
             let storage = textView.textStorage
             storage.beginEditing()
+            if let previousActive = coord.previousActive,
+               previousActive.location != NSNotFound {
+                storage.removeAttribute(.strokeWidth, range: previousActive)
+            }
             if let previous = coord.previousSentence, previous.location != NSNotFound {
                 storage.addAttribute(.foregroundColor, value: Self.surroundColor, range: previous)
                 storage.addAttribute(.font, value: Self.font(bold: false), range: previous)
@@ -310,9 +415,37 @@ private struct ThreadlineTextView: UIViewRepresentable {
             storage.addAttribute(.font, value: Self.font(bold: false), range: sentence)
             storage.addAttribute(.foregroundColor, value: Self.activeColor, range: active)
             storage.addAttribute(.font, value: Self.font(bold: true), range: active)
+            storage.addAttribute(.strokeWidth, value: -1.25, range: active)
             storage.endEditing()
             coord.previousSentence = sentence
+            coord.previousActive = active
             coord.lastActiveIndex = activeIndex
+        }
+
+        let preview = previewIndex.flatMap { index in
+            coord.map.ranges.indices.contains(index) && index != activeIndex
+                ? coord.map.ranges[index] : nil
+        }
+        if preview != coord.previousPreview {
+            let storage = textView.textStorage
+            storage.beginEditing()
+            if let previous = coord.previousPreview,
+               previous.location != NSNotFound {
+                storage.removeAttribute(.underlineStyle, range: previous)
+                storage.removeAttribute(.underlineColor, range: previous)
+            }
+            if let preview, preview.location != NSNotFound {
+                storage.addAttribute(
+                    .underlineStyle,
+                    value: NSUnderlineStyle.single.rawValue,
+                    range: preview)
+                storage.addAttribute(
+                    .underlineColor,
+                    value: Self.activeColor.withAlphaComponent(0.62),
+                    range: preview)
+            }
+            storage.endEditing()
+            coord.previousPreview = preview
         }
 
         // Re-center ONLY on a discrete recenter bump — never just because the active
@@ -324,25 +457,112 @@ private struct ThreadlineTextView: UIViewRepresentable {
             // prose — the "scroll rush" this kills.
             let firstCenter = coord.lastRecenterKey == Int.min
             coord.lastRecenterKey = recenterKey
+            let target = coord.map.ranges.indices.contains(scrollTargetIndex)
+                ? coord.map.ranges[scrollTargetIndex] : active
             DispatchQueue.main.async {
-                center(textView, on: active, bias: Self.recenterBias,
+                center(textView, on: target, bias: Self.recenterBias,
                        instant: firstCenter)
+                coord.updateOffCenter()
+            }
+        } else if indexChanged, followsActiveIndex {
+            // Read aloud advances on measured voice timestamps. Let the active
+            // word travel naturally through the comfort band, then glide the prose
+            // just enough to keep it visible; do not recenter on every syllable.
+            DispatchQueue.main.async {
+                if coord.activeIsOutsideComfort() == true {
+                    center(textView, on: active, bias: Self.recenterBias)
+                }
                 coord.updateOffCenter()
             }
         }
     }
 
-    /// The whole prose, dim and calm — the base every render starts from.
-    private func baseAttributed(_ text: String) -> NSAttributedString {
+    /// The whole prose, dim and calm — with native TeX attachments replacing
+    /// recognized formulas. Every canonical token inside one formula maps to the
+    /// same attachment range, so narration and resume positions remain exact.
+    private func baseAttributed(
+        tokens: [ReadingToken],
+        latexSpans: [LatexSpan],
+        activeIndex: Int,
+        maxAttachmentWidth: CGFloat
+    ) -> (text: NSAttributedString, map: ReadingContext.ProseMap) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 7
         paragraph.paragraphSpacing = 12
-        paragraph.alignment = .natural
-        return NSAttributedString(string: text, attributes: [
-            .font: Self.font(bold: false),
+        paragraph.alignment = centersText ? .center : .natural
+        let baseFont = Self.font(bold: false)
+        let baseAttributes: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
             .foregroundColor: Self.surroundColor,
             .paragraphStyle: paragraph,
-        ])
+        ]
+        let output = NSMutableAttributedString()
+        var ranges = Array(
+            repeating: NSRange(location: NSNotFound, length: 0),
+            count: tokens.count)
+        let spanByStart = Dictionary(uniqueKeysWithValues: latexSpans.map {
+            ($0.tokenRange.lowerBound, $0)
+        })
+        let activeSentence = tokens.indices.contains(activeIndex)
+            ? tokens[activeIndex].sentenceIndex : -1
+        var index = 0
+
+        while index < tokens.count {
+            if index > 0 {
+                let separator = tokens[index].paragraphIndex != tokens[index - 1].paragraphIndex
+                    ? "\n\n" : " "
+                output.append(NSAttributedString(string: separator, attributes: baseAttributes))
+            }
+
+            if let span = spanByStart[index] {
+                let start = output.length
+                if !span.prefix.isEmpty {
+                    output.append(NSAttributedString(string: span.prefix, attributes: baseAttributes))
+                }
+                let isActive = span.tokenRange.contains(activeIndex)
+                let color = isActive ? Self.activeColor
+                    : (tokens[index].sentenceIndex == activeSentence
+                       ? Self.sentenceColor : Self.surroundColor)
+                if let image = LatexImageFactory.image(
+                    latex: span.latex,
+                    fontSize: baseFont.pointSize,
+                    color: color,
+                    display: span.isDisplay
+                ) {
+                    let maxHeight = baseFont.lineHeight * (span.isDisplay ? 1.8 : 1.35)
+                    let scale = min(1, maxAttachmentWidth / image.size.width,
+                                    maxHeight / image.size.height)
+                    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+                    let attachment = NSTextAttachment()
+                    attachment.image = image
+                    attachment.bounds = CGRect(
+                        x: 0,
+                        y: (baseFont.capHeight - size.height) / 2,
+                        width: size.width,
+                        height: size.height)
+                    output.append(NSAttributedString(attachment: attachment))
+                } else {
+                    output.append(NSAttributedString(string: span.latex, attributes: baseAttributes))
+                }
+                if !span.suffix.isEmpty {
+                    output.append(NSAttributedString(string: span.suffix, attributes: baseAttributes))
+                }
+                let range = NSRange(location: start, length: max(1, output.length - start))
+                for tokenIndex in span.tokenRange where ranges.indices.contains(tokenIndex) {
+                    ranges[tokenIndex] = range
+                }
+                index = span.tokenRange.upperBound
+            } else {
+                let start = output.length
+                output.append(NSAttributedString(string: tokens[index].text, attributes: baseAttributes))
+                ranges[index] = NSRange(
+                    location: start,
+                    length: tokens[index].text.utf16.count)
+                index += 1
+            }
+        }
+
+        return (output, ReadingContext.ProseMap(text: output.string, ranges: ranges))
     }
 
     /// The character span of the sentence the active token belongs to. Tokens carry

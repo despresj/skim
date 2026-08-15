@@ -83,6 +83,8 @@ struct IdeasView: View {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 28))
                     .foregroundStyle(canSave ? Color.readingAccent : Color.readingMuted.opacity(0.5))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .disabled(!canSave)
             .animation(.easeOut(duration: 0.15), value: canSave)
@@ -174,6 +176,8 @@ private struct IdeaRow: View {
                 Image(systemName: "circle")
                     .font(.system(size: 20, weight: .regular))
                     .foregroundStyle(Color.readingMuted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             // Nudge the circle onto the text's first line.

@@ -11,7 +11,7 @@ struct SettingsGear: View {
             Image(systemName: "gearshape")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(Color.readingMuted)
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
                 .background(Color.readingSurface.opacity(0.6), in: Circle())
                 .overlay(Circle().stroke(Color.readingBorder, lineWidth: 1))
         }
@@ -109,8 +109,7 @@ struct SettingsView: View {
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(selected ? Color.readingOnAccent : Color.readingMuted)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 16)
+                .frame(minWidth: 64, minHeight: 38)
                 .background { if selected { Capsule().fill(Color.readingAccent) } }
         }
         .buttonStyle(.plain)
@@ -153,6 +152,8 @@ struct SettingsView: View {
                 .frame(width: 34, height: 34)
                 .background(Color.readingSurface, in: Circle())
                 .overlay(Circle().stroke(Color.readingBorder, lineWidth: 1))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -249,7 +250,7 @@ struct SettingsView: View {
         // chevron. The other rows keep their own controls; this one just drills in.
         Button { showingAI = true } label: {
             SettingRow(title: "AI features",
-                       subtitle: "Optional comprehension checks with your own OpenAI key.") {
+                       subtitle: "Optional comprehension checks and read aloud with your own OpenAI key.") {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.readingMuted)

@@ -27,30 +27,39 @@ struct PasteView: View {
         ZStack {
             ReadingCanvas()
 
-            VStack(spacing: 0) {
-                // Content rides above center — a confident, premium upper third
-                // rather than a debug screen floating in dead space.
-                Spacer(minLength: 24)
+            GeometryReader { geo in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        // Content rides above center — a confident, premium upper third
+                        // rather than a debug screen floating in dead space.
+                        Spacer(minLength: 24)
 
-                header
+                        header
 
-                inputField
-                    .padding(.top, 28)
+                        inputField
+                            .padding(.top, 28)
 
-                useClipboard
-                    .padding(.top, 14)
+                        useClipboard
+                            .padding(.top, 14)
 
-                // Twice the slack below the content as above pins it high.
-                Spacer(minLength: 24)
-                Spacer(minLength: 24)
+                        // Twice the slack below the content as above pins it high.
+                        Spacer(minLength: 24)
+                        Spacer(minLength: 24)
 
-                estimatePill
+                        estimatePill
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: SkimLayout.compactColumnMaxWidth)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: geo.size.height)
+                    // Owns the estimate pill's entrance: a gentle spring up from the
+                    // bottom band, not a plain fade.
+                    .animation(.spring(response: 0.35, dampingFraction: 0.75), value: estimate)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .padding(.horizontal, 28)
-            .padding(.bottom, 8)
-            // Owns the estimate pill's entrance: a gentle spring up from the
-            // bottom band, not a plain fade.
-            .animation(.spring(response: 0.35, dampingFraction: 0.75), value: estimate)
         }
         // Reads is home; New Text is a create-flow reached from it. When we arrived
         // here from Reads, a "‹ Reads" button (the word, not a bare chevron, so the
@@ -115,7 +124,7 @@ struct PasteView: View {
             .foregroundStyle(Color.readingMuted)
             .padding(.leading, 11)
             .padding(.trailing, 15)
-            .frame(height: 40)
+            .frame(height: 44)
             .background(Color.readingSurface.opacity(0.6), in: Capsule())
             .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
         }
@@ -138,7 +147,7 @@ struct PasteView: View {
             .foregroundStyle(Color.readingMuted)
             .padding(.leading, 13)
             .padding(.trailing, 15)
-            .frame(height: 40)
+            .frame(height: 44)
             .background(Color.readingSurface.opacity(0.6), in: Capsule())
             .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
         }
@@ -216,6 +225,8 @@ struct PasteView: View {
         .font(.system(size: 14, weight: .medium))
         .foregroundStyle(Color.readingMuted)
         .buttonStyle(.plain)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     // MARK: Read-time estimate pill

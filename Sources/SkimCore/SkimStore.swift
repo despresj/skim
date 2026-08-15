@@ -101,6 +101,9 @@ public struct ReadItem: Identifiable, Equatable, Sendable {
     /// UTF-16 start offset of the last word in the canonical text, or -1 when
     /// unknown. The durable half of the position: survives re-segmentation.
     public var lastCharOffset: Int
+    /// Whether the user has kept this read on the Pinned shelf. Pinning is
+    /// independent of reading recency, progress, and completion.
+    public var isPinned: Bool
 
     public init(
         id: String = UUID().uuidString,
@@ -118,7 +121,8 @@ public struct ReadItem: Identifiable, Equatable, Sendable {
         readingHand: String = "right",
         status: ReadStatus = .active,
         tokenizerVersion: Int = 0,
-        lastCharOffset: Int = -1
+        lastCharOffset: Int = -1,
+        isPinned: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -136,6 +140,7 @@ public struct ReadItem: Identifiable, Equatable, Sendable {
         self.status = status
         self.tokenizerVersion = tokenizerVersion
         self.lastCharOffset = lastCharOffset
+        self.isPinned = isPinned
     }
 
     /// A short, stable title from the body's first words — what shows in recents.
@@ -229,11 +234,13 @@ public final class SkimStore {
             reading_hand TEXT NOT NULL DEFAULT 'right',
             status TEXT NOT NULL DEFAULT 'active',
             tokenizer_version INTEGER NOT NULL DEFAULT 0,
-            last_char_offset INTEGER NOT NULL DEFAULT -1
+            last_char_offset INTEGER NOT NULL DEFAULT -1,
+            is_pinned INTEGER NOT NULL DEFAULT 0
         );
         """)
+        try ensureReadItemColumns()
         try exec("CREATE INDEX IF NOT EXISTS idx_read_items_updated ON read_items(updated_at DESC);")
-        try ensureReadItemPositionColumns()
+        try exec("CREATE INDEX IF NOT EXISTS idx_read_items_pinned ON read_items(is_pinned, updated_at DESC);")
 
         try exec("""
         CREATE TABLE IF NOT EXISTS improvement_ideas (
@@ -302,12 +309,11 @@ public final class SkimStore {
         """)
     }
 
-    /// Additive migration for databases created before position durability
-    /// (docs/tokenizer-v2-proposal.md §5): older files lack the two position
-    /// columns, and `CREATE TABLE IF NOT EXISTS` never alters an existing table.
-    /// Legacy rows keep their defaults (version 0 = pre-versioning, offset -1 =
-    /// unknown), which resume logic treats as "trust the stored token index".
-    private func ensureReadItemPositionColumns() throws {
+    /// Additive migration for databases created before position durability or
+    /// pinned reads. `CREATE TABLE IF NOT EXISTS` never alters an existing table,
+    /// so each new read-item column is installed explicitly with a safe default.
+    /// Legacy rows stay unpinned and retain their pre-versioning cursor semantics.
+    private func ensureReadItemColumns() throws {
         var existing = Set<String>()
         try query("PRAGMA table_info(read_items);", bind: { _ in }, each: { stmt in
             if let name = Self.columnText(stmt, 1) { existing.insert(name) }
@@ -317,6 +323,9 @@ public final class SkimStore {
         }
         if !existing.contains("last_char_offset") {
             try exec("ALTER TABLE read_items ADD COLUMN last_char_offset INTEGER NOT NULL DEFAULT -1;")
+        }
+        if !existing.contains("is_pinned") {
+            try exec("ALTER TABLE read_items ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;")
         }
     }
 
@@ -405,8 +414,8 @@ public final class SkimStore {
         INSERT INTO read_items
           (id, title, body, source, source_path, text_hash, word_count,
            created_at, updated_at, completed_at, last_token_index, last_wpm,
-           reading_hand, status, tokenizer_version, last_char_offset)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           reading_hand, status, tokenizer_version, last_char_offset, is_pinned)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           body = excluded.body,
@@ -421,7 +430,8 @@ public final class SkimStore {
           reading_hand = excluded.reading_hand,
           status = excluded.status,
           tokenizer_version = excluded.tokenizer_version,
-          last_char_offset = excluded.last_char_offset;
+          last_char_offset = excluded.last_char_offset,
+          is_pinned = excluded.is_pinned;
         """
         try run(sql) { stmt in
             bindText(stmt, 1, item.id)
@@ -440,6 +450,7 @@ public final class SkimStore {
             bindText(stmt, 14, item.status.rawValue)
             bindInt(stmt, 15, item.tokenizerVersion)
             bindInt(stmt, 16, item.lastCharOffset)
+            bindInt(stmt, 17, item.isPinned ? 1 : 0)
         }
     }
 
@@ -499,6 +510,12 @@ public final class SkimStore {
         try readItems("ORDER BY updated_at DESC LIMIT \(max(0, limit));")
     }
 
+    /// Pinned reads, ordered by their actual reading recency. Pinning and
+    /// unpinning deliberately do not make a read look newly opened.
+    public func pinnedReads() throws -> [ReadItem] {
+        try readItems("WHERE is_pinned = 1 ORDER BY updated_at DESC;")
+    }
+
     /// One read by id (e.g. resuming a chosen recent), or `nil` if absent.
     public func readItem(id: String) throws -> ReadItem? {
         var found: ReadItem?
@@ -517,6 +534,14 @@ public final class SkimStore {
         }
     }
 
+    /// Move a read on or off the Pinned shelf without changing its recency.
+    public func setReadPinned(id: String, isPinned: Bool) throws {
+        try run("UPDATE read_items SET is_pinned = ? WHERE id = ?;") { stmt in
+            bindInt(stmt, 1, isPinned ? 1 : 0)
+            bindText(stmt, 2, id)
+        }
+    }
+
     /// Forget a read entirely (recents swipe-delete).
     public func deleteReadItem(id: String) throws {
         try run("DELETE FROM read_items WHERE id = ?;") { bindText($0, 1, id) }
@@ -525,7 +550,7 @@ public final class SkimStore {
     private let readItemSelect = """
     SELECT id, title, body, source, source_path, text_hash, word_count,
            created_at, updated_at, completed_at, last_token_index, last_wpm,
-           reading_hand, status, tokenizer_version, last_char_offset
+           reading_hand, status, tokenizer_version, last_char_offset, is_pinned
     FROM read_items
     """
 
@@ -552,7 +577,8 @@ public final class SkimStore {
             readingHand: columnText(stmt, 12) ?? "right",
             status: ReadStatus(rawValue: columnText(stmt, 13) ?? "active") ?? .active,
             tokenizerVersion: Int(sqlite3_column_int64(stmt, 14)),
-            lastCharOffset: Int(sqlite3_column_int64(stmt, 15))
+            lastCharOffset: Int(sqlite3_column_int64(stmt, 15)),
+            isPinned: sqlite3_column_int64(stmt, 16) == 1
         )
     }
 

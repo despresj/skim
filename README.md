@@ -1,6 +1,6 @@
 # Skim
 
-Skim is a clipboard-first reading instrument for iPhone and Mac. It delivers
+Skim is a clipboard-first reading instrument for iPhone, iPad, and Mac. It delivers
 text at a controlled cadence so the reader can focus on comprehension instead
 of scrolling and self-pacing.
 
@@ -13,7 +13,7 @@ sentence, and release or tap to return to the surrounding prose.
 - Clipboard and manual text input.
 - `skim://read` deep links and plain-text file imports.
 - ORP-anchored word display with punctuation, long-word, number, and paragraph
-  pacing.
+  pacing, plus native TeX-quality rendering for inline/display LaTeX.
 - Hold-to-read, Cruise, whole-surface speed steering, and sentence navigation.
 - Paused Threadline context, progress scrubbing, remaining-time estimates, and
   eased resume behavior.
@@ -22,7 +22,11 @@ sentence, and release or tap to return to the surrounding prose.
 - MP4 and GIF export.
 - A macOS `skim-video` command for rendering Markdown or plain text as the same
   1080×1920 Skim-paced MP4.
-- Optional BYOK OpenAI comprehension checks.
+- Optional BYOK OpenAI comprehension checks and paused-screen read aloud with
+  word-synchronized Threadline tracking, a slim play/pause/rate/10-second-replay
+  instrument, interruption-safe background playback, and matching controls on
+  the Lock Screen or in Control Center. Generated MP3s and word timings are
+  cached locally with a 250 MB / 30-day LRU policy.
 - A native macOS summon panel (⌥Space): clipboard and Services-menu import,
   hold-space reading, sentence capture to a plain Markdown file, recents,
   resume, and the same five themes.

@@ -47,6 +47,8 @@ struct LinkFallbackView: View {
             }
             .padding(.horizontal, 28)
             .padding(.bottom, 24)
+            .frame(maxWidth: SkimLayout.compactColumnMaxWidth)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -73,7 +75,8 @@ struct LinkFallbackView: View {
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Color.readingMuted)
             .buttonStyle(.plain)
-            .padding(.top, 2)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
     }
 }

@@ -85,6 +85,10 @@ public enum Markdown {
         let escapes: [(String, String)] = [
             ("\\*", "\u{E001}"), ("\\_", "\u{E002}"),
             ("\\`", "\u{E003}"), ("\\~", "\u{E004}"),
+            // LaTeX's standard inline/display delimiters are semantic, not
+            // Markdown escapes. Keep them intact for `LatexMarkup`.
+            ("\\(", "\u{E005}"), ("\\)", "\u{E006}"),
+            ("\\[", "\u{E007}"), ("\\]", "\u{E008}"),
         ]
         for (mark, placeholder) in escapes { s = s.replacingOccurrences(of: mark, with: placeholder) }
 
@@ -106,7 +110,9 @@ public enum Markdown {
 
         // Restore the protected marks as their literal characters.
         for (mark, placeholder) in escapes {
-            s = s.replacingOccurrences(of: placeholder, with: String(mark.dropFirst()))
+            let restored = ["\\(", "\\)", "\\[", "\\]"].contains(mark)
+                ? mark : String(mark.dropFirst())
+            s = s.replacingOccurrences(of: placeholder, with: restored)
         }
         return s
     }

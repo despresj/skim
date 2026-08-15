@@ -111,7 +111,7 @@ public struct LedgerResult: Sendable {
 
 public enum Ledger {
     /// Bump for any change to `Markdown.strip` that could alter canonical text.
-    public static let markdownVersion = 1
+    public static let markdownVersion = 2
     /// Bump for any change that could renumber word ordinals.
     public static let segmentationVersion = 1
 

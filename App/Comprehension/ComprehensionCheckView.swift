@@ -10,7 +10,10 @@ struct ComprehensionCheckView: View {
     var body: some View {
         ZStack {
             ReadingCanvas()
-            content.padding(24)
+            content
+                .padding(24)
+                .frame(maxWidth: SkimLayout.compactColumnMaxWidth)
+                .frame(maxWidth: .infinity)
         }
         .presentationBackground { ReadingCanvas() }
         .task { if case .idle = model.phase { await model.start() } }

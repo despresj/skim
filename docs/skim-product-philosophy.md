@@ -84,7 +84,7 @@ Each of these already lives in the codebase, and each is a direct expression of 
 Each of these is plausible, requested-sounding, and would quietly kill the thing.
 
 1. **WPM leaderboards, streaks, speed stats.** This is the strongest pull and the most lethal. It turns a calm instrument into a performance test, makes *speed* the goal instead of comprehension, and reintroduces the anxiety Skim exists to remove. The number must stay invisible by default forever.
-2. **AI summarization that replaces reading.** The seductive one in an AI world: "let the model read it for you." This destroys the entire premise. Skim *upgrades your* attention; a summary *outsources* it. The AI here may verify comprehension; it must never substitute for it. **Don't let AI read for you. Use AI to prove you read.** (See §8.)
+2. **AI summarization that replaces reading.** The seductive one in an AI world: "let the model decide what matters." This destroys the entire premise. Skim *upgrades your* attention; a summary *outsources* it. Verbatim read aloud is different: it keeps the primary text on screen and advances the same word tracker with the voice, changing the delivery channel without replacing the source. AI must never substitute a compressed interpretation for what the author wrote. **Don't let AI replace what you read. Use AI to help you stay with it and prove you read.** (See §8.)
 3. **Accounts, cloud library, sync.** Turns a clipboard instrument into a document-management chore. The moment you're *managing* reading instead of reading, the frictionless wedge (§7) is dead. The clipboard is the library.
 4. **Infinite settings, custom bands, theme sprawl.** Every knob hands back the self-metering burden you removed. "Controlled, not configured." A handful of speed bands you *feel* (slower/faster), never a 387-WPM slider.
 5. **A social feed / vanity sharing / "I read 40 articles" badges.** Reading is not content to produce. The video/gif export must stay a *quiet artifact of a real read* (and a clean demo — §7), never an engine for turning your attention into someone else's metric.
@@ -107,7 +107,7 @@ That makes the demo sell itself in five seconds, and the demo is inherently *sho
 
 ## 8. Why this could matter in an AI-native software world
 
-In an AI-native world, machine-generated text explodes past any human's capacity to read it. The reflexive answer is: *have a model read it back to you.* Summarize the thread. TL;DR the doc. Let the agent digest the report.
+In an AI-native world, machine-generated text explodes past any human's capacity to read it. The reflexive answer is: *have a model decide what matters for you.* Summarize the thread. TL;DR the doc. Let the agent digest the report.
 
 Follow that to its end and you get a generation that lives on summaries-of-summaries — that never ingests primary text, can't catch the model's lie, can't evaluate the source, can't think *with* the actual words because it never met them. Comprehension gets fully outsourced to a system the user can no longer check.
 
@@ -115,8 +115,8 @@ Follow that to its end and you get a generation that lives on summaries-of-summa
 
 And it does this with the right posture toward AI — the one most consumer software is getting wrong:
 
-- The fashionable AI-native app is a thin chat over a model; the model *is* the product. Skim is the inverse: a hard, crafted, physical instrument where AI is a quiet, grounded subsystem — bring-your-own-key, off to the side, schema-validated, never logged, used only for what it's genuinely good at (generating grounded questions). **AI as ingredient, not as the dish.**
-- It draws the one line that matters: **don't let AI read for you; use AI to prove you read.** In a world where everyone's first instinct is to hand attention to a model, the durable, premium, distinctly human act is *verified first-hand comprehension at speed.*
+- The fashionable AI-native app is a thin chat over a model; the model *is* the product. Skim is the inverse: a hard, crafted, physical instrument where AI is a quiet, grounded subsystem — bring-your-own-key, off to the side, never logging the key, used narrowly for grounded questions and verbatim narration that remains tied to the source text. **AI as ingredient, not as the dish.**
+- It draws the one line that matters: **don't let AI replace what you read; use it to help you stay with the source and prove you read.** In a world where everyone's first instinct is to hand comprehension to a model, the durable, premium, distinctly human act is *verified first-hand comprehension at speed.*
 
 That is what Skim is for. Not reading faster. Keeping a mind sharp enough to stay accountable in a world writing faster than anyone can think.
 
