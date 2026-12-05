@@ -64,6 +64,7 @@ public enum ReadSource: String, Sendable {
     case file, shortcut, manual
     case shareSheet = "share_sheet"
     case deepLink = "deep_link"
+    case pdfDocument = "pdf_document"
 }
 
 /// Lifecycle of a read record. `active` = in progress / resumable; `completed` =
@@ -104,6 +105,11 @@ public struct ReadItem: Identifiable, Equatable, Sendable {
     /// Whether the user has kept this read on the Pinned shelf. Pinning is
     /// independent of reading recency, progress, and completion.
     public var isPinned: Bool
+    /// Child reads generated from an imported document carry all three values.
+    /// Standalone/manual reads leave them nil and retain legacy shelf behavior.
+    public var documentId: String?
+    public var sectionId: String?
+    public var sectionOrdinal: Int?
 
     public init(
         id: String = UUID().uuidString,
@@ -122,7 +128,10 @@ public struct ReadItem: Identifiable, Equatable, Sendable {
         status: ReadStatus = .active,
         tokenizerVersion: Int = 0,
         lastCharOffset: Int = -1,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        documentId: String? = nil,
+        sectionId: String? = nil,
+        sectionOrdinal: Int? = nil
     ) {
         self.id = id
         self.title = title
@@ -141,6 +150,9 @@ public struct ReadItem: Identifiable, Equatable, Sendable {
         self.tokenizerVersion = tokenizerVersion
         self.lastCharOffset = lastCharOffset
         self.isPinned = isPinned
+        self.documentId = documentId
+        self.sectionId = sectionId
+        self.sectionOrdinal = sectionOrdinal
     }
 
     /// A short, stable title from the body's first words — what shows in recents.
@@ -176,6 +188,7 @@ public enum SkimStoreError: Error, Equatable {
     case exec(String)
     case prepare(String)
     case step(String)
+    case coding(String)
 }
 
 /// The app's local persistence: a single SQLite database holding read records and
@@ -235,12 +248,20 @@ public final class SkimStore {
             status TEXT NOT NULL DEFAULT 'active',
             tokenizer_version INTEGER NOT NULL DEFAULT 0,
             last_char_offset INTEGER NOT NULL DEFAULT -1,
-            is_pinned INTEGER NOT NULL DEFAULT 0
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            document_id TEXT,
+            section_id TEXT,
+            section_ordinal INTEGER,
+            FOREIGN KEY(document_id) REFERENCES imported_documents(id) ON DELETE CASCADE,
+            FOREIGN KEY(section_id) REFERENCES document_sections(id) ON DELETE CASCADE
         );
         """)
         try ensureReadItemColumns()
         try exec("CREATE INDEX IF NOT EXISTS idx_read_items_updated ON read_items(updated_at DESC);")
         try exec("CREATE INDEX IF NOT EXISTS idx_read_items_pinned ON read_items(is_pinned, updated_at DESC);")
+        try exec("CREATE INDEX IF NOT EXISTS idx_read_items_document ON read_items(document_id, section_ordinal);")
+
+        try migratePDFImports()
 
         try exec("""
         CREATE TABLE IF NOT EXISTS improvement_ideas (
@@ -327,6 +348,164 @@ public final class SkimStore {
         if !existing.contains("is_pinned") {
             try exec("ALTER TABLE read_items ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;")
         }
+        if !existing.contains("document_id") {
+            try exec("ALTER TABLE read_items ADD COLUMN document_id TEXT;")
+        }
+        if !existing.contains("section_id") {
+            try exec("ALTER TABLE read_items ADD COLUMN section_id TEXT;")
+        }
+        if !existing.contains("section_ordinal") {
+            try exec("ALTER TABLE read_items ADD COLUMN section_ordinal INTEGER;")
+        }
+    }
+
+    /// Additive PDF-import schema. The canonical blocks and their compact source
+    /// geometry live independently of assembled child reads, so proof edits never
+    /// destroy the extractor's original output.
+    private func migratePDFImports() throws {
+        try exec("""
+        CREATE TABLE IF NOT EXISTS imported_documents (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            author TEXT,
+            source_filename TEXT NOT NULL,
+            source_url TEXT,
+            local_source_path TEXT,
+            source_file_hash TEXT,
+            page_count INTEGER NOT NULL,
+            import_state TEXT NOT NULL,
+            checkpoint_page INTEGER NOT NULL DEFAULT -1,
+            import_version INTEGER NOT NULL DEFAULT 1,
+            warnings_json TEXT NOT NULL DEFAULT '[]',
+            source_availability TEXT NOT NULL DEFAULT 'retained',
+            failure_message TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            approved_at TEXT,
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            active_section_id TEXT
+        );
+        """)
+        try exec("""
+        CREATE INDEX IF NOT EXISTS idx_documents_library
+        ON imported_documents(import_state, is_pinned DESC, updated_at DESC);
+        """)
+        try exec("""
+        CREATE TABLE IF NOT EXISTS document_blocks (
+            id TEXT PRIMARY KEY,
+            document_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            extracted_text TEXT NOT NULL,
+            reading_text TEXT NOT NULL,
+            original_ordinal INTEGER NOT NULL,
+            ordinal INTEGER NOT NULL,
+            heading_level INTEGER,
+            page_start INTEGER NOT NULL,
+            page_end INTEGER NOT NULL,
+            extraction_confidence REAL NOT NULL,
+            is_excluded INTEGER NOT NULL DEFAULT 0,
+            review_status TEXT NOT NULL DEFAULT 'unreviewed',
+            source_regions_json TEXT NOT NULL DEFAULT '[]',
+            section_id TEXT,
+            canonical_start_utf16 INTEGER,
+            canonical_length_utf16 INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(document_id) REFERENCES imported_documents(id) ON DELETE CASCADE
+        );
+        """)
+        try exec("""
+        CREATE INDEX IF NOT EXISTS idx_document_blocks_order
+        ON document_blocks(document_id, ordinal, id);
+        """)
+        try exec("""
+        CREATE INDEX IF NOT EXISTS idx_document_blocks_section_range
+        ON document_blocks(section_id, canonical_start_utf16, canonical_length_utf16);
+        """)
+        try exec("""
+        CREATE TABLE IF NOT EXISTS document_sections (
+            id TEXT PRIMARY KEY,
+            document_id TEXT NOT NULL,
+            read_item_id TEXT UNIQUE,
+            title TEXT NOT NULL,
+            ordinal INTEGER NOT NULL,
+            origin TEXT NOT NULL,
+            block_ids_json TEXT NOT NULL DEFAULT '[]',
+            page_start INTEGER NOT NULL,
+            page_end INTEGER NOT NULL,
+            word_count INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(document_id) REFERENCES imported_documents(id) ON DELETE CASCADE
+        );
+        """)
+        try exec("""
+        CREATE INDEX IF NOT EXISTS idx_document_sections_order
+        ON document_sections(document_id, ordinal, id);
+        """)
+        try exec("""
+        CREATE TABLE IF NOT EXISTS document_flags (
+            id TEXT PRIMARY KEY,
+            document_id TEXT NOT NULL,
+            block_id TEXT,
+            kind TEXT NOT NULL,
+            note TEXT,
+            status TEXT NOT NULL DEFAULT 'unresolved',
+            source_region_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(document_id) REFERENCES imported_documents(id) ON DELETE CASCADE,
+            FOREIGN KEY(block_id) REFERENCES document_blocks(id) ON DELETE SET NULL
+        );
+        """)
+        try exec("""
+        CREATE INDEX IF NOT EXISTS idx_document_flags_review
+        ON document_flags(document_id, status, created_at);
+        """)
+        try exec("""
+        CREATE TABLE IF NOT EXISTS document_audio (
+            document_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL,
+            progress REAL NOT NULL DEFAULT 0,
+            normalized_text_path TEXT NOT NULL DEFAULT 'normalized.txt',
+            manifest_path TEXT NOT NULL DEFAULT 'audio/manifest.json',
+            duration REAL NOT NULL DEFAULT 0,
+            byte_count INTEGER NOT NULL DEFAULT 0,
+            voice TEXT NOT NULL,
+            model TEXT NOT NULL,
+            generated_at TEXT,
+            generation_version INTEGER NOT NULL,
+            error_message TEXT,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(document_id) REFERENCES imported_documents(id) ON DELETE CASCADE
+        );
+        """)
+
+        // Legacy databases gained nullable child columns through ALTER TABLE and
+        // therefore cannot gain inline foreign keys. These triggers give fresh and
+        // migrated stores identical, deterministic cascade behavior.
+        try exec("""
+        CREATE TRIGGER IF NOT EXISTS delete_document_child_reads
+        AFTER DELETE ON imported_documents
+        BEGIN
+            DELETE FROM read_items WHERE document_id = OLD.id;
+        END;
+        """)
+        try exec("""
+        CREATE TRIGGER IF NOT EXISTS delete_section_child_read
+        AFTER DELETE ON document_sections
+        WHEN OLD.read_item_id IS NOT NULL
+        BEGIN
+            DELETE FROM read_items WHERE id = OLD.read_item_id;
+        END;
+        """)
+        try exec("""
+        CREATE TRIGGER IF NOT EXISTS detach_deleted_child_read
+        AFTER DELETE ON read_items
+        BEGIN
+            UPDATE document_sections SET read_item_id = NULL WHERE read_item_id = OLD.id;
+        END;
+        """)
     }
 
     // MARK: Ideas
@@ -414,8 +593,9 @@ public final class SkimStore {
         INSERT INTO read_items
           (id, title, body, source, source_path, text_hash, word_count,
            created_at, updated_at, completed_at, last_token_index, last_wpm,
-           reading_hand, status, tokenizer_version, last_char_offset, is_pinned)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           reading_hand, status, tokenizer_version, last_char_offset, is_pinned,
+           document_id, section_id, section_ordinal)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           body = excluded.body,
@@ -431,7 +611,10 @@ public final class SkimStore {
           status = excluded.status,
           tokenizer_version = excluded.tokenizer_version,
           last_char_offset = excluded.last_char_offset,
-          is_pinned = excluded.is_pinned;
+          is_pinned = excluded.is_pinned,
+          document_id = excluded.document_id,
+          section_id = excluded.section_id,
+          section_ordinal = excluded.section_ordinal;
         """
         try run(sql) { stmt in
             bindText(stmt, 1, item.id)
@@ -451,6 +634,9 @@ public final class SkimStore {
             bindInt(stmt, 15, item.tokenizerVersion)
             bindInt(stmt, 16, item.lastCharOffset)
             bindInt(stmt, 17, item.isPinned ? 1 : 0)
+            bindText(stmt, 18, item.documentId)
+            bindText(stmt, 19, item.sectionId)
+            bindInt(stmt, 20, item.sectionOrdinal)
         }
     }
 
@@ -481,6 +667,19 @@ public final class SkimStore {
             bindText(stmt, 6, iso.string(from: updatedAt))
             bindText(stmt, 7, id)
         }
+        // A child read's activity is its parent document's recency and resume
+        // target; standalone reads simply make this UPDATE a no-op.
+        try run("""
+        UPDATE imported_documents
+        SET updated_at = ?, active_section_id = (
+            SELECT section_id FROM read_items WHERE id = ?
+        )
+        WHERE id = (SELECT document_id FROM read_items WHERE id = ?);
+        """) { stmt in
+            bindText(stmt, 1, iso.string(from: updatedAt))
+            bindText(stmt, 2, id)
+            bindText(stmt, 3, id)
+        }
     }
 
     /// Mark a read finished: status `completed`, stamp `completed_at`, and land the
@@ -497,23 +696,30 @@ public final class SkimStore {
             bindText(stmt, 3, iso.string(from: completedAt))
             bindText(stmt, 4, id)
         }
+        try run("""
+        UPDATE imported_documents SET updated_at = ?
+        WHERE id = (SELECT document_id FROM read_items WHERE id = ?);
+        """) { stmt in
+            bindText(stmt, 1, iso.string(from: completedAt))
+            bindText(stmt, 2, id)
+        }
     }
 
     /// The most recent still-`active` read, or `nil` if none — the candidate the
     /// launch screen offers to resume.
     public func mostRecentActive() throws -> ReadItem? {
-        try readItems("WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1;").first
+        try readItems("WHERE status = 'active' AND document_id IS NULL ORDER BY updated_at DESC LIMIT 1;").first
     }
 
     /// The `limit` most recently touched reads, newest first, for the recents list.
     public func recentReads(limit: Int) throws -> [ReadItem] {
-        try readItems("ORDER BY updated_at DESC LIMIT \(max(0, limit));")
+        try readItems("WHERE document_id IS NULL ORDER BY updated_at DESC LIMIT \(max(0, limit));")
     }
 
     /// Pinned reads, ordered by their actual reading recency. Pinning and
     /// unpinning deliberately do not make a read look newly opened.
     public func pinnedReads() throws -> [ReadItem] {
-        try readItems("WHERE is_pinned = 1 ORDER BY updated_at DESC;")
+        try readItems("WHERE is_pinned = 1 AND document_id IS NULL ORDER BY updated_at DESC;")
     }
 
     /// One read by id (e.g. resuming a chosen recent), or `nil` if absent.
@@ -550,7 +756,8 @@ public final class SkimStore {
     private let readItemSelect = """
     SELECT id, title, body, source, source_path, text_hash, word_count,
            created_at, updated_at, completed_at, last_token_index, last_wpm,
-           reading_hand, status, tokenizer_version, last_char_offset, is_pinned
+           reading_hand, status, tokenizer_version, last_char_offset, is_pinned,
+           document_id, section_id, section_ordinal
     FROM read_items
     """
 
@@ -578,8 +785,901 @@ public final class SkimStore {
             status: ReadStatus(rawValue: columnText(stmt, 13) ?? "active") ?? .active,
             tokenizerVersion: Int(sqlite3_column_int64(stmt, 14)),
             lastCharOffset: Int(sqlite3_column_int64(stmt, 15)),
-            isPinned: sqlite3_column_int64(stmt, 16) == 1
+            isPinned: sqlite3_column_int64(stmt, 16) == 1,
+            documentId: columnText(stmt, 17),
+            sectionId: columnText(stmt, 18),
+            sectionOrdinal: sqlite3_column_type(stmt, 19) == SQLITE_NULL
+                ? nil : Int(sqlite3_column_int64(stmt, 19))
         )
+    }
+
+    // MARK: PDF documents
+
+    public func upsertDocument(_ document: ImportedDocument) throws {
+        try upsertDocumentRow(document)
+    }
+
+    public func document(id: String) throws -> ImportedDocument? {
+        var found: ImportedDocument?
+        try query("\(documentSelect) WHERE id = ? LIMIT 1;", bind: { bindText($0, 1, id) }) {
+            found = self.document(from: $0)
+        }
+        return found
+    }
+
+    public func document(sourceFileHash: String) throws -> ImportedDocument? {
+        var found: ImportedDocument?
+        try query("\(documentSelect) WHERE source_file_hash = ? ORDER BY created_at DESC LIMIT 1;",
+                  bind: { bindText($0, 1, sourceFileHash) }) {
+            found = self.document(from: $0)
+        }
+        return found
+    }
+
+    /// Incomplete imports worth offering after relaunch. Terminal failure and
+    /// cancellation records remain inspectable by id but are not auto-resumed.
+    public func recoverableDocuments() throws -> [ImportedDocument] {
+        try documentRows("""
+        WHERE d.import_state IN ('provisional', 'extracting', 'proofing', 'sectioning')
+        ORDER BY d.updated_at DESC;
+        """)
+    }
+
+    public func readyDocuments() throws -> [ImportedDocument] {
+        try documentRows("WHERE d.import_state = 'ready' ORDER BY d.is_pinned DESC, d.updated_at DESC;")
+    }
+
+    public func updateDocumentState(
+        id: String,
+        state: PDFImportState,
+        checkpointPage: Int? = nil,
+        failureMessage: String? = nil,
+        updatedAt: Date
+    ) throws {
+        let sql = """
+        UPDATE imported_documents
+        SET import_state = ?, checkpoint_page = COALESCE(?, checkpoint_page),
+            failure_message = ?, updated_at = ?
+        WHERE id = ?;
+        """
+        try run(sql) { stmt in
+            bindText(stmt, 1, state.rawValue)
+            bindInt(stmt, 2, checkpointPage)
+            bindText(stmt, 3, failureMessage)
+            bindText(stmt, 4, iso.string(from: updatedAt))
+            bindText(stmt, 5, id)
+        }
+    }
+
+    /// Atomically advances a provisional import and persists the blocks produced
+    /// for its latest page. A crash can therefore never advertise a checkpoint
+    /// whose canonical blocks were not committed.
+    public func saveImportCheckpoint(
+        _ document: ImportedDocument,
+        pageBlocks: [DocumentBlock]
+    ) throws {
+        guard pageBlocks.allSatisfy({ $0.documentId == document.id }) else {
+            throw SkimStoreError.coding("Import checkpoint contains blocks from another document")
+        }
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try upsertDocumentRow(document)
+            for block in pageBlocks { try upsertBlockRow(block) }
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+    }
+
+    /// Atomically publishes the completed extraction as the editable Proof
+    /// snapshot. Blocks, automatic flags, and lifecycle state become visible
+    /// together or not at all.
+    public func saveExtractedProof(
+        _ document: ImportedDocument,
+        blocks: [DocumentBlock],
+        flags: [DocumentFlag]
+    ) throws {
+        guard blocks.allSatisfy({ $0.documentId == document.id }),
+              flags.allSatisfy({ $0.documentId == document.id }) else {
+            throw SkimStoreError.coding("Extracted Proof contains mismatched document identifiers")
+        }
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try run("DELETE FROM document_flags WHERE document_id = ?;") {
+                bindText($0, 1, document.id)
+            }
+            try run("DELETE FROM document_blocks WHERE document_id = ?;") {
+                bindText($0, 1, document.id)
+            }
+            for block in blocks { try upsertBlockRow(block) }
+            for flag in flags { try upsertFlagRow(flag) }
+            try upsertDocumentRow(document)
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+    }
+
+    public func updateDocumentTitle(id: String, title: String, updatedAt: Date) throws {
+        try run("UPDATE imported_documents SET title = ?, updated_at = ? WHERE id = ?;") { stmt in
+            bindText(stmt, 1, title)
+            bindText(stmt, 2, iso.string(from: updatedAt))
+            bindText(stmt, 3, id)
+        }
+    }
+
+    public func setDocumentPinned(id: String, isPinned: Bool) throws {
+        try run("UPDATE imported_documents SET is_pinned = ? WHERE id = ?;") { stmt in
+            bindInt(stmt, 1, isPinned ? 1 : 0)
+            bindText(stmt, 2, id)
+        }
+    }
+
+    public func setActiveSection(documentId: String, sectionId: String?, updatedAt: Date) throws {
+        try run("UPDATE imported_documents SET active_section_id = ?, updated_at = ? WHERE id = ?;") { stmt in
+            bindText(stmt, 1, sectionId)
+            bindText(stmt, 2, iso.string(from: updatedAt))
+            bindText(stmt, 3, documentId)
+        }
+    }
+
+    /// Call after the retained file is successfully removed. Parsed sections and
+    /// progress survive; Source Lens can key off `sourceAvailability`.
+    public func markDocumentSourceDeleted(id: String, updatedAt: Date) throws {
+        try run("""
+        UPDATE imported_documents
+        SET source_availability = 'deleted', local_source_path = NULL, updated_at = ?
+        WHERE id = ?;
+        """) { stmt in
+            bindText(stmt, 1, iso.string(from: updatedAt))
+            bindText(stmt, 2, id)
+        }
+    }
+
+    public func deleteDocument(id: String) throws {
+        try run("DELETE FROM imported_documents WHERE id = ?;") { bindText($0, 1, id) }
+    }
+
+    public func document(forReadItemId readItemId: String) throws -> ImportedDocument? {
+        var found: ImportedDocument?
+        try query("""
+        SELECT d.id, d.title, d.author, d.source_filename, d.source_url,
+               d.local_source_path, d.source_file_hash, d.page_count,
+               d.import_state, d.checkpoint_page, d.import_version,
+               d.warnings_json, d.source_availability, d.failure_message,
+               d.created_at, d.updated_at, d.approved_at, d.is_pinned,
+               d.active_section_id,
+               a.state, a.progress, a.normalized_text_path, a.manifest_path,
+               a.duration, a.byte_count, a.voice, a.model, a.generated_at,
+               a.generation_version, a.error_message, a.updated_at
+        FROM imported_documents d
+        JOIN read_items r ON r.document_id = d.id
+        LEFT JOIN document_audio a ON a.document_id = d.id
+        WHERE r.id = ? LIMIT 1;
+        """, bind: { bindText($0, 1, readItemId) }) { found = self.document(from: $0) }
+        return found
+    }
+
+    private let documentSelect = """
+    SELECT d.id, d.title, d.author, d.source_filename, d.source_url, d.local_source_path,
+           d.source_file_hash, d.page_count, d.import_state, d.checkpoint_page,
+           d.import_version, d.warnings_json, d.source_availability, d.failure_message,
+           d.created_at, d.updated_at, d.approved_at, d.is_pinned, d.active_section_id,
+           a.state, a.progress, a.normalized_text_path, a.manifest_path,
+           a.duration, a.byte_count, a.voice, a.model, a.generated_at,
+           a.generation_version, a.error_message, a.updated_at
+    FROM imported_documents d
+    LEFT JOIN document_audio a ON a.document_id = d.id
+    """
+
+    private func upsertDocumentRow(_ document: ImportedDocument) throws {
+        let warnings = try encodeJSON(document.warnings)
+        try run("""
+        INSERT INTO imported_documents
+          (id, title, author, source_filename, source_url, local_source_path,
+           source_file_hash, page_count, import_state, checkpoint_page,
+           import_version, warnings_json, source_availability, failure_message,
+           created_at, updated_at, approved_at, is_pinned, active_section_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title, author = excluded.author,
+          source_filename = excluded.source_filename, source_url = excluded.source_url,
+          local_source_path = excluded.local_source_path,
+          source_file_hash = excluded.source_file_hash, page_count = excluded.page_count,
+          import_state = excluded.import_state, checkpoint_page = excluded.checkpoint_page,
+          import_version = excluded.import_version, warnings_json = excluded.warnings_json,
+          source_availability = excluded.source_availability,
+          failure_message = excluded.failure_message, updated_at = excluded.updated_at,
+          approved_at = excluded.approved_at, is_pinned = excluded.is_pinned,
+          active_section_id = excluded.active_section_id;
+        """) { stmt in
+            bindText(stmt, 1, document.id)
+            bindText(stmt, 2, document.title)
+            bindText(stmt, 3, document.author)
+            bindText(stmt, 4, document.sourceFilename)
+            bindText(stmt, 5, document.sourceURL)
+            bindText(stmt, 6, document.localSourcePath)
+            bindText(stmt, 7, document.sourceFileHash)
+            bindInt(stmt, 8, document.pageCount)
+            bindText(stmt, 9, document.importState.rawValue)
+            bindInt(stmt, 10, document.checkpointPage)
+            bindInt(stmt, 11, document.importVersion)
+            bindText(stmt, 12, warnings)
+            bindText(stmt, 13, document.sourceAvailability.rawValue)
+            bindText(stmt, 14, document.failureMessage)
+            bindText(stmt, 15, iso.string(from: document.createdAt))
+            bindText(stmt, 16, iso.string(from: document.updatedAt))
+            bindText(stmt, 17, document.approvedAt.map { iso.string(from: $0) })
+            bindInt(stmt, 18, document.isPinned ? 1 : 0)
+            bindText(stmt, 19, document.activeSectionId)
+        }
+    }
+
+    private func documentRows(_ tail: String) throws -> [ImportedDocument] {
+        var result: [ImportedDocument] = []
+        try query("\(documentSelect) \(tail)", bind: { _ in }) { result.append(self.document(from: $0)) }
+        return result
+    }
+
+    private func document(from stmt: OpaquePointer?) -> ImportedDocument {
+        let audio: DocumentAudioMetadata?
+        if let rawState = text(stmt, 19),
+           let voice = text(stmt, 25),
+           let model = text(stmt, 26) {
+            let progress = double(stmt, 20) ?? 0
+            let state: AudioGenerationState = switch rawState {
+            case "preparing": .preparing
+            case "generating": .generating(progress: progress)
+            case "paused": .paused(progress: progress)
+            case "ready": .ready
+            case "failed": .failed(text(stmt, 29) ?? "Audio generation failed.")
+            default: .none
+            }
+            audio = DocumentAudioMetadata(
+                state: state,
+                normalizedTextPath: text(stmt, 21) ?? "normalized.txt",
+                manifestPath: text(stmt, 22) ?? "audio/manifest.json",
+                duration: double(stmt, 23) ?? 0,
+                byteCount: Int64(sqlite3_column_int64(stmt, 24)),
+                voice: voice,
+                model: model,
+                generatedAt: text(stmt, 27).flatMap { iso.date(from: $0) },
+                generationVersion: int(stmt, 28) ?? 1,
+                updatedAt: date(stmt, 30))
+        } else {
+            audio = nil
+        }
+        return ImportedDocument(
+            id: text(stmt, 0) ?? "",
+            title: text(stmt, 1) ?? "Untitled",
+            author: text(stmt, 2),
+            sourceFilename: text(stmt, 3) ?? "document.pdf",
+            sourceURL: text(stmt, 4),
+            localSourcePath: text(stmt, 5),
+            sourceFileHash: text(stmt, 6),
+            pageCount: int(stmt, 7) ?? 0,
+            importState: PDFImportState(rawValue: text(stmt, 8) ?? "provisional") ?? .provisional,
+            checkpointPage: int(stmt, 9) ?? -1,
+            importVersion: int(stmt, 10) ?? 1,
+            warnings: decodeJSON([String].self, from: text(stmt, 11)) ?? [],
+            sourceAvailability: PDFSourceAvailability(rawValue: text(stmt, 12) ?? "missing") ?? .missing,
+            failureMessage: text(stmt, 13),
+            createdAt: date(stmt, 14),
+            updatedAt: date(stmt, 15),
+            approvedAt: text(stmt, 16).flatMap { iso.date(from: $0) },
+            isPinned: int(stmt, 17) == 1,
+            activeSectionId: text(stmt, 18),
+            audio: audio
+        )
+    }
+
+    // MARK: Document audio
+
+    /// Associate the latest resumable playlist state with the existing document.
+    /// The manifest and chunks are committed to the filesystem first; this row is
+    /// a compact library projection and can always be rebuilt from that manifest.
+    public func upsertDocumentAudio(documentId: String, metadata: DocumentAudioMetadata) throws {
+        let fields: (state: String, progress: Double, message: String?) = switch metadata.state {
+        case .none: ("none", 0, nil)
+        case .preparing: ("preparing", 0, nil)
+        case .generating(let progress): ("generating", progress, nil)
+        case .paused(let progress): ("paused", progress, nil)
+        case .ready: ("ready", 1, nil)
+        case .failed(let message): ("failed", 0, message)
+        }
+        try run("""
+        INSERT INTO document_audio
+          (document_id, state, progress, normalized_text_path, manifest_path,
+           duration, byte_count, voice, model, generated_at,
+           generation_version, error_message, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(document_id) DO UPDATE SET
+          state = excluded.state, progress = excluded.progress,
+          normalized_text_path = excluded.normalized_text_path,
+          manifest_path = excluded.manifest_path, duration = excluded.duration,
+          byte_count = excluded.byte_count, voice = excluded.voice,
+          model = excluded.model, generated_at = excluded.generated_at,
+          generation_version = excluded.generation_version,
+          error_message = excluded.error_message, updated_at = excluded.updated_at;
+        """) { stmt in
+            bindText(stmt, 1, documentId)
+            bindText(stmt, 2, fields.state)
+            bindDouble(stmt, 3, fields.progress)
+            bindText(stmt, 4, metadata.normalizedTextPath)
+            bindText(stmt, 5, metadata.manifestPath)
+            bindDouble(stmt, 6, metadata.duration)
+            bindInt(stmt, 7, Int(clamping: metadata.byteCount))
+            bindText(stmt, 8, metadata.voice)
+            bindText(stmt, 9, metadata.model)
+            bindText(stmt, 10, metadata.generatedAt.map { iso.string(from: $0) })
+            bindInt(stmt, 11, metadata.generationVersion)
+            bindText(stmt, 12, fields.message)
+            bindText(stmt, 13, iso.string(from: metadata.updatedAt))
+        }
+    }
+
+    public func removeDocumentAudio(documentId: String) throws {
+        try run("DELETE FROM document_audio WHERE document_id = ?;") {
+            bindText($0, 1, documentId)
+        }
+    }
+
+    // MARK: PDF blocks
+
+    public func upsertBlock(_ block: DocumentBlock) throws {
+        try upsertBlockRow(block)
+    }
+
+    /// Efficient page-checkpoint write; all blocks in the call commit atomically.
+    public func upsertBlocks(_ blocks: [DocumentBlock]) throws {
+        guard !blocks.isEmpty else { return }
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            for block in blocks { try upsertBlockRow(block) }
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+    }
+
+    public func replaceBlocks(documentId: String, with blocks: [DocumentBlock]) throws {
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try run("DELETE FROM document_blocks WHERE document_id = ?;") { bindText($0, 1, documentId) }
+            for block in blocks { try upsertBlockRow(block) }
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+    }
+
+    public func blocks(documentId: String, includeExcluded: Bool = true) throws -> [DocumentBlock] {
+        var result: [DocumentBlock] = []
+        let excludedClause = includeExcluded ? "" : " AND is_excluded = 0"
+        try query("""
+        \(blockSelect) WHERE document_id = ?\(excludedClause) ORDER BY ordinal ASC, id ASC;
+        """, bind: { bindText($0, 1, documentId) }) { result.append(self.block(from: $0)) }
+        return result
+    }
+
+    public func blocks(
+        documentId: String,
+        pageIndex: Int,
+        includeExcluded: Bool = true
+    ) throws -> [DocumentBlock] {
+        var result: [DocumentBlock] = []
+        let excludedClause = includeExcluded ? "" : " AND is_excluded = 0"
+        try query("""
+        \(blockSelect)
+        WHERE document_id = ? AND page_start <= ? AND page_end >= ?\(excludedClause)
+        ORDER BY ordinal ASC, id ASC;
+        """, bind: { stmt in
+            bindText(stmt, 1, documentId)
+            bindInt(stmt, 2, pageIndex)
+            bindInt(stmt, 3, pageIndex)
+        }) { result.append(self.block(from: $0)) }
+        return result
+    }
+
+    public func block(id: String) throws -> DocumentBlock? {
+        var found: DocumentBlock?
+        try query("\(blockSelect) WHERE id = ? LIMIT 1;", bind: { bindText($0, 1, id) }) {
+            found = self.block(from: $0)
+        }
+        return found
+    }
+
+    /// Resolve a reader UTF-16 cursor to the final assembled block and its PDF
+    /// geometry. Separator whitespace falls back to the preceding mapped block.
+    public func sourceBlock(sectionId: String, charOffset: Int) throws -> DocumentBlock? {
+        var found: DocumentBlock?
+        try query("""
+        \(blockSelect)
+        WHERE section_id = ? AND canonical_start_utf16 <= ?
+          AND canonical_start_utf16 + canonical_length_utf16 > ?
+        ORDER BY canonical_start_utf16 DESC LIMIT 1;
+        """, bind: { stmt in
+            bindText(stmt, 1, sectionId)
+            bindInt(stmt, 2, max(0, charOffset))
+            bindInt(stmt, 3, max(0, charOffset))
+        }) { found = self.block(from: $0) }
+        if found == nil {
+            try query("""
+            \(blockSelect)
+            WHERE section_id = ? AND canonical_start_utf16 <= ?
+            ORDER BY canonical_start_utf16 DESC LIMIT 1;
+            """, bind: { stmt in
+                bindText(stmt, 1, sectionId)
+                bindInt(stmt, 2, max(0, charOffset))
+            }) { found = self.block(from: $0) }
+        }
+        return found
+    }
+
+    public func deleteBlock(id: String) throws {
+        try run("DELETE FROM document_blocks WHERE id = ?;") { bindText($0, 1, id) }
+    }
+
+    /// Atomically collapse one proof block into another, retargeting any flags
+    /// before the removed row's foreign key can null them. Ordinals after the
+    /// removed row shift in one indexed SQL update rather than re-encoding every
+    /// source geometry blob in a long document.
+    public func mergeBlocks(
+        keeping replacement: DocumentBlock,
+        removingBlockID: String,
+        removedOrdinal: Int
+    ) throws {
+        guard replacement.id != removingBlockID,
+              removedOrdinal > replacement.ordinal else {
+            throw SkimStoreError.coding("Invalid proof block merge")
+        }
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try upsertBlockRow(replacement)
+            try run("UPDATE document_flags SET block_id = ? WHERE block_id = ?;") { stmt in
+                bindText(stmt, 1, replacement.id)
+                bindText(stmt, 2, removingBlockID)
+            }
+            try run("DELETE FROM document_blocks WHERE id = ? AND document_id = ?;") { stmt in
+                bindText(stmt, 1, removingBlockID)
+                bindText(stmt, 2, replacement.documentId)
+            }
+            try run("""
+            UPDATE document_blocks
+            SET ordinal = ordinal - 1
+            WHERE document_id = ? AND ordinal > ?;
+            """) { stmt in
+                bindText(stmt, 1, replacement.documentId)
+                bindInt(stmt, 2, removedOrdinal)
+            }
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+    }
+
+    /// Atomically replace one block with two and shift only the following
+    /// ordinal column. Source-region JSON for unrelated blocks is untouched.
+    public func splitBlock(
+        keeping first: DocumentBlock,
+        inserting second: DocumentBlock
+    ) throws {
+        guard first.id != second.id,
+              first.documentId == second.documentId,
+              second.ordinal == first.ordinal + 1 else {
+            throw SkimStoreError.coding("Invalid proof block split")
+        }
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try run("""
+            UPDATE document_blocks
+            SET ordinal = ordinal + 1
+            WHERE document_id = ? AND ordinal >= ? AND id != ?;
+            """) { stmt in
+                bindText(stmt, 1, first.documentId)
+                bindInt(stmt, 2, second.ordinal)
+                bindText(stmt, 3, first.id)
+            }
+            try upsertBlockRow(first)
+            try upsertBlockRow(second)
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+    }
+
+    private let blockSelect = """
+    SELECT id, document_id, kind, extracted_text, reading_text, original_ordinal,
+           ordinal, heading_level, page_start, page_end, extraction_confidence,
+           is_excluded, review_status, source_regions_json, section_id,
+           canonical_start_utf16, canonical_length_utf16, created_at, updated_at
+    FROM document_blocks
+    """
+
+    private func upsertBlockRow(_ block: DocumentBlock) throws {
+        let regions = try encodeJSON(block.sourceRegions)
+        try run("""
+        INSERT INTO document_blocks
+          (id, document_id, kind, extracted_text, reading_text, original_ordinal,
+           ordinal, heading_level, page_start, page_end, extraction_confidence,
+           is_excluded, review_status, source_regions_json, section_id,
+           canonical_start_utf16, canonical_length_utf16, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          kind = excluded.kind, extracted_text = excluded.extracted_text,
+          reading_text = excluded.reading_text,
+          ordinal = excluded.ordinal, heading_level = excluded.heading_level,
+          page_start = excluded.page_start, page_end = excluded.page_end,
+          extraction_confidence = excluded.extraction_confidence,
+          is_excluded = excluded.is_excluded, review_status = excluded.review_status,
+          source_regions_json = excluded.source_regions_json,
+          section_id = excluded.section_id,
+          canonical_start_utf16 = excluded.canonical_start_utf16,
+          canonical_length_utf16 = excluded.canonical_length_utf16,
+          updated_at = excluded.updated_at;
+        """) { stmt in
+            bindText(stmt, 1, block.id)
+            bindText(stmt, 2, block.documentId)
+            bindText(stmt, 3, block.kind.rawValue)
+            bindText(stmt, 4, block.extractedText)
+            bindText(stmt, 5, block.readingText)
+            bindInt(stmt, 6, block.originalOrdinal)
+            bindInt(stmt, 7, block.ordinal)
+            bindInt(stmt, 8, block.headingLevel)
+            bindInt(stmt, 9, block.pageStart)
+            bindInt(stmt, 10, block.pageEnd)
+            bindDouble(stmt, 11, block.extractionConfidence)
+            bindInt(stmt, 12, block.isExcluded ? 1 : 0)
+            bindText(stmt, 13, block.reviewStatus.rawValue)
+            bindText(stmt, 14, regions)
+            bindText(stmt, 15, block.sectionId)
+            bindInt(stmt, 16, block.canonicalRange?.location)
+            bindInt(stmt, 17, block.canonicalRange?.length)
+            bindText(stmt, 18, iso.string(from: block.createdAt))
+            bindText(stmt, 19, iso.string(from: block.updatedAt))
+        }
+    }
+
+    private func block(from stmt: OpaquePointer?) -> DocumentBlock {
+        let start = int(stmt, 15)
+        let length = int(stmt, 16)
+        return DocumentBlock(
+            id: text(stmt, 0) ?? "",
+            documentId: text(stmt, 1) ?? "",
+            kind: DocumentBlockKind(rawValue: text(stmt, 2) ?? "paragraph") ?? .paragraph,
+            extractedText: text(stmt, 3) ?? "",
+            readingText: text(stmt, 4) ?? "",
+            originalOrdinal: int(stmt, 5) ?? 0,
+            ordinal: int(stmt, 6),
+            headingLevel: int(stmt, 7),
+            pageStart: int(stmt, 8) ?? 0,
+            pageEnd: int(stmt, 9),
+            extractionConfidence: double(stmt, 10) ?? 0,
+            isExcluded: int(stmt, 11) == 1,
+            reviewStatus: DocumentReviewStatus(rawValue: text(stmt, 12) ?? "unreviewed") ?? .unreviewed,
+            sourceRegions: decodeJSON([SourceRegion].self, from: text(stmt, 13)) ?? [],
+            sectionId: text(stmt, 14),
+            canonicalRange: start.flatMap { location in length.map { UTF16TextRange(location: location, length: $0) } },
+            createdAt: date(stmt, 17),
+            updatedAt: date(stmt, 18)
+        )
+    }
+
+    // MARK: PDF sections
+
+    public func upsertSection(_ section: DocumentSection) throws {
+        try upsertSectionRow(section)
+    }
+
+    public func sections(documentId: String) throws -> [DocumentSection] {
+        var result: [DocumentSection] = []
+        try query("\(sectionSelect) WHERE document_id = ? ORDER BY ordinal ASC, id ASC;",
+                  bind: { bindText($0, 1, documentId) }) {
+            result.append(self.section(from: $0))
+        }
+        return result
+    }
+
+    public func section(id: String) throws -> DocumentSection? {
+        var found: DocumentSection?
+        try query("\(sectionSelect) WHERE id = ? LIMIT 1;", bind: { bindText($0, 1, id) }) {
+            found = self.section(from: $0)
+        }
+        return found
+    }
+
+    public func section(forReadItemId readItemId: String) throws -> DocumentSection? {
+        var found: DocumentSection?
+        try query("\(sectionSelect) WHERE read_item_id = ? LIMIT 1;",
+                  bind: { bindText($0, 1, readItemId) }) { found = self.section(from: $0) }
+        return found
+    }
+
+    public func firstSection(documentId: String) throws -> DocumentSection? {
+        try sections(documentId: documentId).first
+    }
+
+    /// Explicit active section wins. Otherwise return the first incomplete child,
+    /// then the first section for a fully completed document.
+    public func activeSection(documentId: String) throws -> DocumentSection? {
+        let all = try sections(documentId: documentId)
+        guard !all.isEmpty else { return nil }
+        let reads = try readItems(documentId: documentId)
+        let bySection = Dictionary(uniqueKeysWithValues: reads.compactMap { read in
+            read.sectionId.map { ($0, read) }
+        })
+        if let activeId = try document(id: documentId)?.activeSectionId,
+           let active = all.first(where: { $0.id == activeId }),
+           bySection[active.id]?.status != .completed {
+            return active
+        }
+        return all.first { bySection[$0.id]?.status != .completed } ?? all[0]
+    }
+
+    public func replaceSections(documentId: String, with sections: [DocumentSection]) throws {
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try run("DELETE FROM document_sections WHERE document_id = ?;") { bindText($0, 1, documentId) }
+            for section in sections { try upsertSectionRow(section) }
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+    }
+
+    public func deleteSection(id: String) throws {
+        try run("DELETE FROM document_sections WHERE id = ?;") { bindText($0, 1, id) }
+    }
+
+    private let sectionSelect = """
+    SELECT id, document_id, read_item_id, title, ordinal, origin, block_ids_json,
+           page_start, page_end, word_count, created_at, updated_at
+    FROM document_sections
+    """
+
+    private func upsertSectionRow(_ section: DocumentSection) throws {
+        let blockIds = try encodeJSON(section.blockIds)
+        try run("""
+        INSERT INTO document_sections
+          (id, document_id, read_item_id, title, ordinal, origin, block_ids_json,
+           page_start, page_end, word_count, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          read_item_id = excluded.read_item_id, title = excluded.title,
+          ordinal = excluded.ordinal, origin = excluded.origin,
+          block_ids_json = excluded.block_ids_json, page_start = excluded.page_start,
+          page_end = excluded.page_end, word_count = excluded.word_count,
+          updated_at = excluded.updated_at;
+        """) { stmt in
+            bindText(stmt, 1, section.id)
+            bindText(stmt, 2, section.documentId)
+            bindText(stmt, 3, section.readItemId)
+            bindText(stmt, 4, section.title)
+            bindInt(stmt, 5, section.ordinal)
+            bindText(stmt, 6, section.origin.rawValue)
+            bindText(stmt, 7, blockIds)
+            bindInt(stmt, 8, section.pageStart)
+            bindInt(stmt, 9, section.pageEnd)
+            bindInt(stmt, 10, section.wordCount)
+            bindText(stmt, 11, iso.string(from: section.createdAt))
+            bindText(stmt, 12, iso.string(from: section.updatedAt))
+        }
+    }
+
+    private func section(from stmt: OpaquePointer?) -> DocumentSection {
+        DocumentSection(
+            id: text(stmt, 0) ?? "",
+            documentId: text(stmt, 1) ?? "",
+            readItemId: text(stmt, 2),
+            title: text(stmt, 3) ?? "Untitled",
+            ordinal: int(stmt, 4) ?? 0,
+            origin: DocumentSectionOrigin(rawValue: text(stmt, 5) ?? "automatic") ?? .automatic,
+            blockIds: decodeJSON([String].self, from: text(stmt, 6)) ?? [],
+            pageStart: int(stmt, 7) ?? 0,
+            pageEnd: int(stmt, 8) ?? 0,
+            wordCount: int(stmt, 9) ?? 0,
+            createdAt: date(stmt, 10),
+            updatedAt: date(stmt, 11)
+        )
+    }
+
+    // MARK: PDF proof flags
+
+    public func upsertFlag(_ flag: DocumentFlag) throws {
+        try upsertFlagRow(flag)
+    }
+
+    private func upsertFlagRow(_ flag: DocumentFlag) throws {
+        let region = try flag.sourceRegion.map(encodeJSON)
+        try run("""
+        INSERT INTO document_flags
+          (id, document_id, block_id, kind, note, status, source_region_json,
+           created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          block_id = excluded.block_id, kind = excluded.kind, note = excluded.note,
+          status = excluded.status, source_region_json = excluded.source_region_json,
+          updated_at = excluded.updated_at;
+        """) { stmt in
+            bindText(stmt, 1, flag.id)
+            bindText(stmt, 2, flag.documentId)
+            bindText(stmt, 3, flag.blockId)
+            bindText(stmt, 4, flag.kind.rawValue)
+            bindText(stmt, 5, flag.note)
+            bindText(stmt, 6, flag.status.rawValue)
+            bindText(stmt, 7, region)
+            bindText(stmt, 8, iso.string(from: flag.createdAt))
+            bindText(stmt, 9, iso.string(from: flag.updatedAt))
+        }
+    }
+
+    public func flags(documentId: String, status: DocumentFlagStatus? = nil) throws -> [DocumentFlag] {
+        var result: [DocumentFlag] = []
+        let filter = status == nil ? "" : " AND status = ?"
+        try query("""
+        SELECT id, document_id, block_id, kind, note, status, source_region_json,
+               created_at, updated_at
+        FROM document_flags WHERE document_id = ?\(filter) ORDER BY created_at ASC, id ASC;
+        """, bind: { stmt in
+            bindText(stmt, 1, documentId)
+            if let status { bindText(stmt, 2, status.rawValue) }
+        }) { stmt in
+            result.append(DocumentFlag(
+                id: self.text(stmt, 0) ?? "",
+                documentId: self.text(stmt, 1) ?? "",
+                blockId: self.text(stmt, 2),
+                kind: DocumentFlagKind(rawValue: self.text(stmt, 3) ?? "other") ?? .other,
+                note: self.text(stmt, 4),
+                status: DocumentFlagStatus(rawValue: self.text(stmt, 5) ?? "unresolved") ?? .unresolved,
+                sourceRegion: self.decodeJSON(SourceRegion.self, from: self.text(stmt, 6)),
+                createdAt: self.date(stmt, 7),
+                updatedAt: self.date(stmt, 8)
+            ))
+        }
+        return result
+    }
+
+    public func setFlagStatus(id: String, status: DocumentFlagStatus, updatedAt: Date) throws {
+        try run("UPDATE document_flags SET status = ?, updated_at = ? WHERE id = ?;") { stmt in
+            bindText(stmt, 1, status.rawValue)
+            bindText(stmt, 2, iso.string(from: updatedAt))
+            bindText(stmt, 3, id)
+        }
+    }
+
+    /// Resolve every open flag for a proof block and persist its reviewed state
+    /// as one unit. The UI must never show a resolved card whose block update was
+    /// rejected (or the reverse).
+    public func resolveFlagsAndReviewBlock(
+        _ block: DocumentBlock,
+        updatedAt: Date
+    ) throws {
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try run("""
+            UPDATE document_flags
+            SET status = 'resolved', updated_at = ?
+            WHERE block_id = ? AND status = 'unresolved';
+            """) { stmt in
+                bindText(stmt, 1, iso.string(from: updatedAt))
+                bindText(stmt, 2, block.id)
+            }
+            try upsertBlockRow(block)
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+    }
+
+    public func deleteFlag(id: String) throws {
+        try run("DELETE FROM document_flags WHERE id = ?;") { bindText($0, 1, id) }
+    }
+
+    // MARK: Document finalization and library
+
+    /// Atomically replaces a document's approved sections, child reads, and the
+    /// assembled block ranges used by Source Lens.
+    public func finalizeDocument(
+        _ document: ImportedDocument,
+        sections: [DocumentSection],
+        readItems: [ReadItem],
+        assembledBlocks: [DocumentBlock],
+        proofBlocks: [DocumentBlock]? = nil,
+        flags: [DocumentFlag]? = nil
+    ) throws {
+        guard sections.allSatisfy({ $0.documentId == document.id }),
+              readItems.allSatisfy({ $0.documentId == document.id }),
+              assembledBlocks.allSatisfy({ $0.documentId == document.id }),
+              proofBlocks?.allSatisfy({ $0.documentId == document.id }) ?? true,
+              flags?.allSatisfy({ $0.documentId == document.id }) ?? true else {
+            throw SkimStoreError.coding("Document finalization contains mismatched document identifiers")
+        }
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try upsertDocumentRow(document)
+            try run("DELETE FROM document_sections WHERE document_id = ?;") { bindText($0, 1, document.id) }
+            try run("DELETE FROM read_items WHERE document_id = ?;") { bindText($0, 1, document.id) }
+            if flags != nil {
+                try run("DELETE FROM document_flags WHERE document_id = ?;") {
+                    bindText($0, 1, document.id)
+                }
+            }
+            if let proofBlocks {
+                // Ready-document revisions are drafted outside the approved
+                // tables. Publish the exact surviving block set here so a merge
+                // cannot leave its removed row behind after atomic approval.
+                try run("DELETE FROM document_blocks WHERE document_id = ?;") {
+                    bindText($0, 1, document.id)
+                }
+                for block in proofBlocks { try upsertBlockRow(block) }
+            } else {
+                try run("""
+                UPDATE document_blocks
+                SET section_id = NULL, canonical_start_utf16 = NULL, canonical_length_utf16 = NULL
+                WHERE document_id = ?;
+                """) { bindText($0, 1, document.id) }
+            }
+            for section in sections { try upsertSectionRow(section) }
+            for item in readItems { try upsertReadItem(item) }
+            for block in assembledBlocks { try upsertBlockRow(block) }
+            if let flags {
+                for flag in flags { try upsertFlagRow(flag) }
+            }
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+    }
+
+    public func readItems(documentId: String) throws -> [ReadItem] {
+        var result: [ReadItem] = []
+        try query("""
+        \(readItemSelect) WHERE document_id = ? ORDER BY section_ordinal ASC, id ASC;
+        """, bind: { bindText($0, 1, documentId) }) {
+            result.append(Self.readItem(from: $0, iso: self.iso))
+        }
+        return result
+    }
+
+    public func documentSummary(id: String) throws -> ImportedDocumentSummary? {
+        guard let document = try document(id: id) else { return nil }
+        let sections = try sections(documentId: id)
+        let reads = try readItems(documentId: id)
+        let bySection = Dictionary(uniqueKeysWithValues: reads.compactMap { read in
+            read.sectionId.map { ($0, read) }
+        })
+        let total = sections.reduce(0) { $0 + max(0, $1.wordCount) }
+        var completedWords = 0
+        var completedSections = 0
+        for section in sections {
+            guard let read = bySection[section.id] else { continue }
+            if read.status == .completed {
+                completedSections += 1
+                completedWords += max(0, section.wordCount)
+            } else {
+                completedWords += min(max(0, read.lastTokenIndex), max(0, section.wordCount))
+            }
+        }
+        return ImportedDocumentSummary(
+            document: document,
+            sections: sections,
+            totalWordCount: total,
+            completedWordCount: min(total, completedWords),
+            completedSectionCount: completedSections
+        )
+    }
+
+    public func documentSummaries() throws -> [ImportedDocumentSummary] {
+        try readyDocuments().compactMap { try documentSummary(id: $0.id) }
     }
 
     // MARK: Comprehension
@@ -816,7 +1916,14 @@ public final class SkimStore {
         }
         defer { sqlite3_finalize(stmt) }
         bind(stmt)
-        while sqlite3_step(stmt) == SQLITE_ROW { each(stmt) }
+        var result = sqlite3_step(stmt)
+        while result == SQLITE_ROW {
+            each(stmt)
+            result = sqlite3_step(stmt)
+        }
+        guard result == SQLITE_DONE else {
+            throw SkimStoreError.step(String(cString: sqlite3_errmsg(db)))
+        }
     }
 
     // MARK: Bind / read helpers
@@ -831,9 +1938,17 @@ public final class SkimStore {
         else { sqlite3_bind_null(stmt, idx) }
     }
 
+    private func bindDouble(_ stmt: OpaquePointer?, _ idx: Int32, _ value: Double?) {
+        if let value { sqlite3_bind_double(stmt, idx, value) }
+        else { sqlite3_bind_null(stmt, idx) }
+    }
+
     private func text(_ stmt: OpaquePointer?, _ col: Int32) -> String? { Self.columnText(stmt, col) }
     private func int(_ stmt: OpaquePointer?, _ col: Int32) -> Int? {
         sqlite3_column_type(stmt, col) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(stmt, col))
+    }
+    private func double(_ stmt: OpaquePointer?, _ col: Int32) -> Double? {
+        sqlite3_column_type(stmt, col) == SQLITE_NULL ? nil : sqlite3_column_double(stmt, col)
     }
     private func date(_ stmt: OpaquePointer?, _ col: Int32) -> Date {
         iso.date(from: Self.columnText(stmt, col) ?? "") ?? Date(timeIntervalSince1970: 0)
@@ -843,5 +1958,24 @@ public final class SkimStore {
         guard sqlite3_column_type(stmt, col) != SQLITE_NULL,
               let c = sqlite3_column_text(stmt, col) else { return nil }
         return String(cString: c)
+    }
+
+    private func encodeJSON<T: Encodable>(_ value: T) throws -> String {
+        do {
+            let data = try JSONEncoder().encode(value)
+            guard let string = String(data: data, encoding: .utf8) else {
+                throw SkimStoreError.coding("JSON was not valid UTF-8")
+            }
+            return string
+        } catch let error as SkimStoreError {
+            throw error
+        } catch {
+            throw SkimStoreError.coding(error.localizedDescription)
+        }
+    }
+
+    private func decodeJSON<T: Decodable>(_ type: T.Type, from string: String?) -> T? {
+        guard let string, let data = string.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
     }
 }

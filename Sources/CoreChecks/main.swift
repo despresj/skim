@@ -1646,6 +1646,18 @@ do {
     expect(cite.operations.contains { $0.kind == .removeBracketCitation }, "records removeBracketCitation")
 }
 do {
+    // A PDF is a primary source: cleanup repairs layout artifacts but never
+    // mistakes citations, captions, or URLs for disposable web chrome.
+    let source = "Image: Revenue by quarter.\nhttps://example.com/source\nThe result [12] was inter-\nnational."
+    let pdf = TextCleanup.clean(source, profile: .pdfDocument)
+    expectEqual(
+        pdf.text,
+        "Image: Revenue by quarter.\nhttps://example.com/source\nThe result [12] was international.",
+        "PDF cleanup keeps source-bearing lines and repairs a split word")
+    expect(pdf.operations.contains { $0.kind == .dehyphenateLineBreak },
+           "PDF cleanup records dehyphenation for Proof")
+}
+do {
     // Idempotence: cleaning twice equals cleaning once.
     let inputs = [
         " alpha    beta      gamma ", "alpha\n\n\n\nbeta",
@@ -2176,6 +2188,88 @@ do {
     expectEqual(updated?.tokenizerVersion, 1, "migrated row accepts version writes")
 } catch {
     expect(false, "legacy migration check threw: \(error)")
+}
+
+print("\nDocument audio — normalization, semantic chunks, and manifest")
+do {
+    let normalized = DocumentAudioTextNormalizer.normalize(sections: [
+        .init(
+            title: "Chapter One",
+            text: "Page 12\nA carefully wrapped\nsentence continues here.\n\nSecond paragraph stays.",
+            ordinal: 0),
+        .init(
+            title: "Chapter Two",
+            text: "Another complete sentence. A final sentence follows.",
+            ordinal: 1),
+    ])
+    expect(!normalized.contains("Page 12"), "obvious structural page markers are removed")
+    expect(normalized.hasPrefix("Chapter One\n\n"), "section heading is preserved")
+    expect(normalized.contains("sentence continues here.\n\nSecond paragraph"),
+           "paragraph structure survives normalization")
+    expect(normalized.contains("\n\n\nChapter Two\n\n"), "section breaks remain stronger than paragraphs")
+
+    let first = DocumentAudioSemanticChunker.chunks(from: normalized, maxCharacters: 58)
+    let second = DocumentAudioSemanticChunker.chunks(from: normalized, maxCharacters: 58)
+    expectEqual(first, second, "semantic chunk ordering and hashes are deterministic")
+    expectEqual(first.map(\.index), Array(first.indices), "chunk indexes run in document order")
+    expect(first.allSatisfy { $0.text.count <= 58 }, "every normal chunk respects the API budget")
+    expect(first.allSatisfy { !$0.text.isEmpty }, "chunking never emits empty work")
+    expect(first.flatMap { Ledger.tokenize($0.text).readingTokens }.map(\.text)
+        == Ledger.tokenize(normalized).readingTokens.map(\.text),
+        "chunking preserves every normalized word in order")
+
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let manifest = DocumentAudioManifest(
+        documentID: UUID().uuidString,
+        normalizedTextHash: TextHash.of(normalized),
+        voice: VoiceConfiguration(),
+        state: .generating(progress: 0.5),
+        chunks: first.map {
+            DocumentAudioChunkRecord(
+                index: $0.index,
+                textHash: $0.textHash,
+                relativePath: String(format: "audio/%03d.aac", $0.index + 1))
+        },
+        createdAt: now,
+        updatedAt: now)
+    let data = try JSONEncoder().encode(manifest)
+    let decoded = try JSONDecoder().decode(DocumentAudioManifest.self, from: data)
+    expectEqual(decoded, manifest, "resumable playlist manifest round-trips")
+    expectEqual(decoded.chunks.map(\.textHash), first.map(\.textHash),
+                "manifest keeps deterministic text-to-audio association")
+} catch {
+    expect(false, "document audio core checks threw: \(error)")
+}
+
+print("\nSkimStore document audio association")
+do {
+    let store = try SkimStore(path: ":memory:")
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let document = ImportedDocument(
+        title: "Offline book",
+        sourceFilename: "book.pdf",
+        pageCount: 12,
+        importState: .ready,
+        createdAt: now,
+        updatedAt: now)
+    try store.upsertDocument(document)
+    let audio = DocumentAudioMetadata(
+        state: .ready,
+        duration: 123.5,
+        byteCount: 4_096,
+        voice: "marin",
+        model: "gpt-4o-mini-tts",
+        generatedAt: now,
+        generationVersion: DocumentAudioManifest.currentGenerationVersion,
+        updatedAt: now)
+    try store.upsertDocumentAudio(documentId: document.id, metadata: audio)
+    expectEqual(try store.document(id: document.id)?.audio, audio,
+                "audio metadata round-trips on the existing document")
+    try store.deleteDocument(id: document.id)
+    expectEqual(try store.document(id: document.id)?.audio, nil,
+                "document deletion cascades through its audio association")
+} catch {
+    expect(false, "document audio store association threw: \(error)")
 }
 
 print("")

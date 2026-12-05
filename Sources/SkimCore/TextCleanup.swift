@@ -5,6 +5,7 @@ public enum CleanupOperationKind: Sendable, Equatable {
     case normalizeWhitespace
     case collapseBlankLines
     case repairWrappedLines
+    case dehyphenateLineBreak
     case removeBracketCitation
     case removeStandaloneUrl
     case collapseInlineUrl
@@ -17,6 +18,14 @@ public enum CleanupOperationKind: Sendable, Equatable {
     case normalizeQuotes
     case normalizeDashes
     case preserve
+}
+
+/// Cleanup is source-aware. Web paste benefits from removing navigation and URL
+/// debris; a PDF is a primary source and must never lose a citation, caption, or
+/// line merely because it resembles web chrome.
+public enum TextCleanupProfile: Sendable, Equatable {
+    case webPaste
+    case pdfDocument
 }
 
 public struct CleanupOperation: Sendable, Equatable {
@@ -48,9 +57,9 @@ public struct CleanedText: Sendable, Equatable {
     }
 }
 
-/// Normalizes pasted/shared text into clean reader input without rewriting
-/// prose. Deterministic and idempotent. Runs after `Markdown.strip` and before
-/// `Tokenizer.tokenize`. See `docs/text-cleanup-spec.md`.
+/// Normalizes imported text into clean reader input without rewriting prose.
+/// Deterministic and idempotent. Web paste runs after `Markdown.strip`; PDF
+/// blocks use the conservative profile and retain every source-bearing line.
 public enum TextCleanup {
     private static let openers: Set<Character> = ["\"", "'", "“", "‘", "«", "(", "[", "{"]
     private static let closers: Set<Character> = ["\"", "'", "”", "’", "»", ")", "]", "}"]
@@ -71,18 +80,26 @@ public enum TextCleanup {
         "search", "home", "skip to content",
     ]
 
-    public static func clean(_ input: String) -> CleanedText {
+    public static func clean(
+        _ input: String,
+        profile: TextCleanupProfile = .webPaste
+    ) -> CleanedText {
         var ops: [CleanupOperation] = []
         var text = input
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
 
         text = stripInvisible(text, &ops)
-        text = decodeEntities(text, &ops)
-        text = removeDebrisLines(text, &ops)
-        text = removeCitations(text, &ops)
-        text = collapseInlineURLs(text, &ops)
-        text = repairWraps(text, &ops)
+        switch profile {
+        case .webPaste:
+            text = decodeEntities(text, &ops)
+            text = removeDebrisLines(text, &ops)
+            text = removeCitations(text, &ops)
+            text = collapseInlineURLs(text, &ops)
+            text = repairWraps(text, &ops)
+        case .pdfDocument:
+            text = repairPDFWraps(text, &ops)
+        }
         text = normalizeWhitespacePerLine(text, &ops)
         text = collapseBlankLines(text, &ops)
 
@@ -205,6 +222,61 @@ public enum TextCleanup {
         if joined {
             ops.append(.init(kind: .repairWrappedLines, original: text, replacement: result,
                              reason: "joined lowercase-continuation wrapped lines"))
+        }
+        return result
+    }
+
+    /// Repair line wrapping inside a PDF block without applying any web-content
+    /// heuristics. A trailing hyphen is removed only for an alphabetic lowercase
+    /// continuation (`inter-\nnational`); other hyphens and every blank-line
+    /// paragraph boundary remain intact. The operation log keeps the transform
+    /// inspectable in Proof.
+    private static func repairPDFWraps(_ text: String, _ ops: inout [CleanupOperation]) -> String {
+        var out: [String] = []
+        var joinedSoftWrap = false
+        var dehyphenated = false
+
+        for line in text.components(separatedBy: "\n") {
+            let current = line.trimmingCharacters(in: .whitespaces)
+            guard !current.isEmpty else {
+                out.append("")
+                continue
+            }
+            guard let previous = out.last,
+                  !previous.isEmpty,
+                  !isListLike(previous),
+                  !isListLike(current),
+                  startsLowercaseLetter(current)
+            else {
+                out.append(line)
+                continue
+            }
+
+            if previous.last == "-",
+               previous.dropLast().last?.isLetter == true {
+                out[out.count - 1] = String(previous.dropLast()) + current
+                dehyphenated = true
+            } else if !endsTerminal(previous) {
+                out[out.count - 1] = previous + " " + current
+                joinedSoftWrap = true
+            } else {
+                out.append(line)
+            }
+        }
+
+        let result = out.joined(separator: "\n")
+        if dehyphenated {
+            ops.append(.init(
+                kind: .dehyphenateLineBreak,
+                original: text,
+                replacement: result,
+                reason: "joined a lowercase alphabetic word split across PDF lines"))
+        } else if joinedSoftWrap {
+            ops.append(.init(
+                kind: .repairWrappedLines,
+                original: text,
+                replacement: result,
+                reason: "joined conservative lowercase PDF line continuations"))
         }
         return result
     }

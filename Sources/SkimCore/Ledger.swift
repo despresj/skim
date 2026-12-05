@@ -190,6 +190,18 @@ public enum Ledger {
 
     // MARK: Layer 1 — segmentation
 
+    /// Extra separator chars that `isWhitespace` may miss for older Foundation
+    /// builds and unusual Unicode inputs.
+    private static let tokenSeparators: CharacterSet = {
+        var set = CharacterSet.whitespacesAndNewlines
+        set.insert(charactersIn: "\u{00A0}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\u{202F}\u{205F}\u{3000}\u{1680}")
+        return set
+    }()
+
+    private static func isSeparator(_ character: Character) -> Bool {
+        character.unicodeScalars.allSatisfy { tokenSeparators.contains($0) }
+    }
+
     static let longWordThreshold = 8
 
     /// Whitespace word segmentation with UTF-16 source anchoring: blank lines
@@ -207,7 +219,7 @@ public enum Ledger {
             let lineEnd = canonical[lineStart...].firstIndex(of: "\n") ?? canonical.endIndex
             let line = canonical[lineStart..<lineEnd]
 
-            if line.trimmingCharacters(in: .whitespaces).isEmpty {
+            if line.unicodeScalars.allSatisfy({ tokenSeparators.contains($0) }) {
                 // Blank line: close the open paragraph, if it gathered words.
                 if paragraphHasWords {
                     paragraphIndex += 1
@@ -218,14 +230,14 @@ public enum Ledger {
                 var offset = lineStartOffset
                 while idx < line.endIndex {
                     let ch = line[idx]
-                    if ch.isWhitespace {
+                    if isSeparator(ch) {
                         offset += ch.utf16.count
                         idx = line.index(after: idx)
                         continue
                     }
                     let wordStart = idx
                     let startOffset = offset
-                    while idx < line.endIndex, !line[idx].isWhitespace {
+                    while idx < line.endIndex, !isSeparator(line[idx]) {
                         offset += line[idx].utf16.count
                         idx = line.index(after: idx)
                     }
