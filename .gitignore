@@ -18,3 +18,15 @@ Skim.xcodeproj/
 xcuserdata/
 *.xcuserstate
 article.mp4
+
+# Local scratch and caches
+.tmp/
+telegram_last_photo.jpg
+
+# Local-only PDF corpora (third-party papers; not redistributable)
+fetched_pdfs/
+Tests/SkimTests/Fixtures/PDFs/[0-9]-*.pdf
+
+# Agent review scratch and personal device ops
+docs/ai-generated/
+scripts/cron-redeploy-devices.sh
