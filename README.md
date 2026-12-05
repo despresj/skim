@@ -36,7 +36,9 @@ sentence, and release or tap to return to the surrounding prose.
   resume interrupted generation at the first missing semantic chunk, and play
   the verified local playlist with podcast-style controls after relaunch or in
   airplane mode. Unlike Read Aloud cache entries, these assets are never evicted
-  automatically; the user removes them from the document menu.
+  automatically; the user removes them from the document menu Generation needs
+  a configured speech proxy in Release builds, so the control is hidden there
+  until one exists ([release record](docs/release-1.0.md)).
 - A native macOS summon panel (⌥Space): clipboard and Services-menu import,
   hold-space reading, sentence capture to a plain Markdown file, recents,
   resume, and the same five themes.

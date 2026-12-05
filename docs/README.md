@@ -1,9 +1,5 @@
 # Skim documentation
 
-- [Offline document audio](offline-document-audio.md) — persistent normalized
-  text, resumable OpenAI speech chunks, proxy configuration, offline playback,
-  and manual verification.
-
 Start with these documents:
 
 - [`ROADMAP.md`](ROADMAP.md) — the only product backlog and delivery sequence;
@@ -42,6 +38,11 @@ Start with these documents:
 - [`video-export-cli-scope.md`](video-export-cli-scope.md) — shipped macOS CLI
   and shared video-export architecture;
 - [`shortcuts.md`](shortcuts.md) — iOS Shortcut and deep-link setup.
+- [`offline-document-audio.md`](offline-document-audio.md) — persistent
+  normalized text, resumable speech chunks, proxy configuration, offline
+  playback (hidden in Release builds without a proxy; see the release record);
+- [`release-1.0.md`](release-1.0.md) — 1.0 feature inventory, user stories,
+  pre-release bug pass, and release checklist.
 
 These documents define how committed work behaves. They do not add backlog.
 

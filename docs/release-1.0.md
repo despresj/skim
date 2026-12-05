@@ -89,7 +89,26 @@ Safari extraction, accounts, sync, streaks, or speed gamification.
 
 ## Pre-release bug pass
 
-See the "Bugs" section below; filled in from reproduction runs.
+"Reproduced" means a failing automated check was observed before the fix.
+
+| # | Bug | Evidence | Status |
+| --- | --- | --- | --- |
+| B1 | An unhurried single tap (~180 ms) at rest starts a precision read: start haptic, state flips to paused. | `TapGestureUITests.testUnhurriedSingleTapAtRestIsANoOp` failed at the old 0.12 s boundary. | **Fixed** — shared `ReaderGestures.holdToReadDelay` = 0.22 s. |
+| B2 | Same on the paused Threadline band (UIKit long-press at 0.12 s). | `testPausedBandUnhurriedTapIsANoOp` failed with the old value restored. | **Fixed** — band uses the shared boundary. |
+| B3 | A double tap whose second tap runs long can fail to start Cruise: the hold fires first, `toggleCruise` sees `.precisionHeld` (no-op), release pauses. | Code path confirmed; XCUITest cannot synthesize a slow double tap on iOS. | **Fixed** — surface and band both end the accidental hold before toggling. Confirm on device. |
+| B4 | With a read paused behind the PDF cover, a `skim://read` link replaces that read and starts cruising unseen. | Code review #4 (not re-run here). | **Open** — roadmap item 1. |
+| B5 | Source Lens / "read from here" resolves the first words after a stripped Markdown marker (e.g. "1. Introduction") to the previous block. | `PDFSourceLensOffsetTests` (XCTExpectFailure). | **Known issue for 1.0** — needs a stripped-to-raw offset map; see the test's header. |
+| B6 | Proof text edits publish before the 280 ms debounced save; `beginNewSession` drops a pending save. | Code review #11 (not re-run here). | **Open**. |
+| B7 | One duplicate `read_items.section_id` row crashes every launch (`Dictionary(uniqueKeysWithValues:)`). | CoreChecks trapped: `Fatal error: Duplicate values for key: 'dup-section'`. | **Fixed** — newest read wins at all three call sites; CoreChecks guard. |
+| B8 | Document audio: lock-screen controls shared with Read Aloud, no interruption handling, remove/generate race (review #8–#10). | Code review. | **Not reachable in Release** (D1); fix before enabling. |
+
+### Decisions
+
+- **D1 — Document audio in Release.** `offline-document-audio.md` requires a
+  developer-run speech proxy, which `CLAUDE.md` rules out. Release builds now
+  hide "Generate Audio" unless `SKIM_SPEECH_PROXY_URL` is configured; Debug keeps
+  the BYOK path. To ship it later, either make Release BYOK like Read Aloud
+  (recommended; consistent with the product fence) or deploy the proxy.
 
 ## Release checklist
 
