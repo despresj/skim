@@ -112,13 +112,7 @@ enum DocumentSpeechServiceFactory {
     /// testing or `SkimSpeechProxyURL` can be injected by release configuration.
     /// Neither value is an OpenAI credential.
     static func make(keyStore: any APIKeyStore) -> any SpeechGenerationService {
-        let environmentURL = ProcessInfo.processInfo.environment["SKIM_SPEECH_PROXY_URL"]
-        let bundleURL = Bundle.main.object(forInfoDictionaryKey: "SkimSpeechProxyURL") as? String
-        if let raw = [environmentURL, bundleURL]
-            .compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
-            .first(where: { !$0.isEmpty && !$0.hasPrefix("$(") }),
-           let endpoint = URL(string: raw),
-           endpoint.scheme?.lowercased() == "https" {
+        if let endpoint = proxyEndpoint {
             return ProxySpeechGenerationService(endpoint: endpoint)
         }
 #if DEBUG
@@ -126,6 +120,29 @@ enum DocumentSpeechServiceFactory {
 #else
         return UnavailableSpeechGenerationService()
 #endif
+    }
+
+    /// Whether this build can generate document audio at all: a configured
+    /// HTTPS proxy, or the Debug-only BYOK fallback. A Release build without a
+    /// proxy cannot, so the library hides "Generate Audio" rather than offering
+    /// a control that can only fail. Already-generated audio stays playable.
+    static var canGenerate: Bool {
+#if DEBUG
+        return true
+#else
+        return proxyEndpoint != nil
+#endif
+    }
+
+    private static var proxyEndpoint: URL? {
+        let environmentURL = ProcessInfo.processInfo.environment["SKIM_SPEECH_PROXY_URL"]
+        let bundleURL = Bundle.main.object(forInfoDictionaryKey: "SkimSpeechProxyURL") as? String
+        guard let raw = [environmentURL, bundleURL]
+            .compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
+            .first(where: { !$0.isEmpty && !$0.hasPrefix("$(") }),
+              let endpoint = URL(string: raw),
+              endpoint.scheme?.lowercased() == "https" else { return nil }
+        return endpoint
     }
 }
 

@@ -543,6 +543,17 @@ struct ResumeView: View {
     @ViewBuilder
     private func documentAudioRow(_ summary: ImportedDocumentSummary) -> some View {
         let metadata = viewModel.documentAudioMetadata(for: summary)
+        // Without a generation service (Release, no proxy) only audio that
+        // already exists is shown; never offer a Generate control that can't work.
+        if DocumentSpeechServiceFactory.canGenerate || (metadata?.state ?? .none) != .none {
+            documentAudioControls(summary, metadata: metadata)
+        }
+    }
+
+    private func documentAudioControls(
+        _ summary: ImportedDocumentSummary,
+        metadata: DocumentAudioMetadata?
+    ) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "waveform")
                 .font(.system(size: 13, weight: .semibold))

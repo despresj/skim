@@ -1,0 +1,113 @@
+# Skim 1.0 — release readiness
+
+Status record for the first App Store release of the iPhone/iPad app. It
+inventories what ships, the user stories each feature must satisfy, the bugs
+found in the pre-release pass, and the remaining release checklist. It adds no
+backlog: commitments stay in [`ROADMAP.md`](ROADMAP.md).
+
+Branch: `release/1.0` (integrates `feature/pdf-import-proofing` and reconciles
+`origin/main`; every other local branch was already merged into `main`).
+
+## Features and user stories
+
+Status key: **T** covered by an automated check (CoreChecks / XCTest / XCUITest),
+**D** needs the physical-device pass, **—** not verified in this pass.
+
+### 1. Getting text in
+
+| Story | Status |
+| --- | --- |
+| As a reader, I copy text anywhere, open Skim, and it offers that text so I can start in one gesture. | D |
+| As a reader, I paste or type text manually when the clipboard holds something else. | D |
+| As a Shortcuts user, I send text with a `skim://read?text=` link and it opens ready to read. | T (deep-link parsing) / D |
+| As a reader, I open a `.txt` file from Files or the share sheet and read it. | T / D |
+| As a reader, pasted Markdown, URLs, citations, and boilerplate are cleaned before I read, and what I resume is the cleaned text. | T (CoreChecks: TextCleanup, Markdown, Tokenizer) |
+| As a reader with an active read, new inbound content never silently replaces it. | **Open** — roadmap item 1; see B4 |
+
+### 2. Reading (the instrument)
+
+| Story | Status |
+| --- | --- |
+| As a reader, I press and hold anywhere to read; releasing pauses immediately. | T (XCUITest `testHoldReadsAndReleasePauses`) / D |
+| As a reader, a stray or unhurried tap at rest does nothing. | T (`TapGestureUITests`) — see B1 |
+| As a reader, a double tap starts hands-free Cruise and a single tap brakes it. | T (`testDoubleTapStartsCruiseAndSingleTapBrakes`) / D |
+| As a reader, sliding up/down changes speed across 300–1000 WPM in one stroke without leaving the text. | T (core speed grid) / D |
+| As a reader, flicking left replays the sentence and right skips it. | T (ReaderGestures model) / D |
+| As a reader, each word is anchored at its optimal recognition point, with natural pauses at punctuation, long words, numbers, and paragraphs. | T (ORP, Pacing) |
+| As a reader of technical text, inline and display LaTeX is typeset, not spelled out. | T / D |
+| As a reader, I can opt into phrase reading without changing total time or progress semantics. | T (PhraseChunker) / D |
+
+### 3. Pausing, context, and returning
+
+| Story | Status |
+| --- | --- |
+| As a paused reader, I see the surrounding prose (Threadline) with my place marked, and can scroll it natively. | T (iPad layout UI test) / D |
+| As a reader, I scrub progress and see time remaining. | D |
+| As a returning reader, I resume where I left off, re-entering at the sentence start with an eased ramp. | T (ResumeGlide, SentenceNavigation) |
+| As a reader, recents and pinned reads are kept locally and survive relaunch. | T (`ReadPinningUITests`) |
+| As a reader finishing a text, I get a calm completion review and an ideas scratchpad. | D |
+
+### 4. PDF import (local-first)
+
+| Story | Status |
+| --- | --- |
+| As a reader, I import a PDF from Files or a public HTTPS link; nothing leaves the device for extraction. | T (PDFImportService, download-security suites) |
+| As a reader of scanned PDFs, on-device OCR recovers text without an account or key. | T (image-only/mixed fixtures) |
+| As a reader, I proof the extracted text side by side with the source, edit it, and the edit is durable. | T / D — see B6 |
+| As a reader, I review, rename, merge, or exclude sections before reading. | T / D |
+| As a paused PDF reader, Source Lens shows the page my word came from. | T / D — see B5 |
+| As a reader, an interrupted import offers recovery instead of losing work. | T |
+
+### 5. Listening
+
+| Story | Status |
+| --- | --- |
+| As a reader with my own OpenAI key, Read Aloud narrates the full text with a synchronized word tracker and Lock Screen controls. | T (provider + UI fixtures) / D (real narration) |
+| As a PDF reader, I can generate a document audiobook once and play it offline. | **Hidden in Release** unless a speech proxy is configured — see Decision D1 |
+
+### 6. Comprehension and export
+
+| Story | Status |
+| --- | --- |
+| As a reader with my own key, I can take a short grounded comprehension check after a read; it is never punitive. | T (Comprehension core) / D |
+| As a reader, I export a read as MP4 or GIF that matches on-device pacing. | T (VideoChecks) / D |
+| As a Mac user, `skim-video` renders Markdown or text into the same paced MP4. | T |
+
+### 7. Appearance and comfort
+
+| Story | Status |
+| --- | --- |
+| As a reader, I choose one of five system-aware themes. | D |
+| As a reader, I adjust focus word size, text size, and line spacing. | D |
+| As a left-handed reader, the gauge and steering mirror to my hand. | T (ReaderGestures both hands) / D |
+| As an iPad reader, the layout stays readable in every orientation and multitasking size. | T (iPad UI tests, iPad destination) |
+
+### Out of scope for 1.0
+
+macOS summon panel (separate target, separate release), Share extension,
+Safari extraction, accounts, sync, streaks, or speed gamification.
+
+## Pre-release bug pass
+
+See the "Bugs" section below; filled in from reproduction runs.
+
+## Release checklist
+
+- [x] Version 1.0 (build 1) driven from `project.yml`; Info.plist no longer
+      hard-codes a mismatched version.
+- [x] `ITSAppUsesNonExemptEncryption = NO` (HTTPS via URLSession only).
+- [x] Privacy manifest declares required-reason APIs: UserDefaults (CA92.1),
+      file timestamps (C617.1, Read Aloud cache LRU), system boot time
+      (35F9.1, Threadline scroll settle).
+- [x] Third-party PDF corpus kept out of the public repo; parse suite skips
+      without it.
+- [x] Release build offers no control that needs a developer-owned backend.
+- [ ] Physical-device pass on iPhone and iPad (gesture, pacing, haptics,
+      PDF import, Read Aloud) — required by the shipping rule.
+- [ ] App Store Connect: app record, screenshots (6.9" iPhone, 13" iPad),
+      description, keywords, support URL, privacy policy URL, age rating.
+- [ ] App Privacy questionnaire: "Other user content", not linked, not
+      tracking, app functionality (BYOK requests go from the device to OpenAI
+      only when the reader adds their own key).
+- [ ] Archive with the Release configuration and upload via Xcode Organizer or
+      `xcodebuild -exportArchive`; TestFlight internal round before review.

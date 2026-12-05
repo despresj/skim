@@ -235,11 +235,13 @@ final class PDFParseSuiteLibraryTests: XCTestCase {
                 subdirectory: "PDFs"),
             bundle.url(forResource: fixture.rawValue, withExtension: "pdf"),
         ]
-        return try XCTUnwrap(
-            candidates.compactMap { $0 }.first,
-            "Missing parser fixture \(fixture.rawValue).pdf",
-            file: file,
-            line: line)
+        // The parser corpus is third-party papers that are not redistributable,
+        // so it stays local-only (gitignored). Without it the suite skips rather
+        // than failing; drop the PDFs into Fixtures/PDFs to run it.
+        guard let url = candidates.compactMap({ $0 }).first else {
+            throw XCTSkip("Local-only parser corpus not present: \(fixture.rawValue).pdf")
+        }
+        return url
     }
 
     private func fileSize(_ url: URL) -> Int {
