@@ -137,7 +137,7 @@ private struct ThreadlineTextView: UIViewRepresentable {
     let onOffCenterChange: (Bool) -> Void
 
     // Tunables (see plan Global Constraints).
-    private static let minHoldToRead: TimeInterval = 0.12
+    private static let minHoldToRead: TimeInterval = ReaderGestures.holdToReadDelay
     private static let holdAllowableMovement: CGFloat = 10
     private static let recenterBias: CGFloat = 0.40       // active word 40% down
     private static let comfortLow: CGFloat = 0.20         // off-center below this…
@@ -239,6 +239,15 @@ private struct ThreadlineTextView: UIViewRepresentable {
         }
 
         @objc func handleDoubleTap(_ gr: UITapGestureRecognizer) {
+            // The recognizers run simultaneously, so an unhurried second tap can
+            // outlast the hold gate and start a read before this fires. A
+            // recognized double tap is not a hold: end that read first so the
+            // toggle sees the resting state it interrupted. (Before, toggleCruise
+            // saw `.precisionHeld`, did nothing, and the release then paused.)
+            if didHoldRead {
+                didHoldRead = false
+                onRelease()
+            }
             onCruiseToggle()
         }
 

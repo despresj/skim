@@ -67,14 +67,22 @@ struct ReadingView: View {
     /// Horizontal travel (points) that turns a sideways move into a flick.
     private let flickThreshold: CGFloat = 44
 
-    /// How long the thumb must rest on the rail before a precision read engages.
-    /// This is the whole "tap ≠ hold" boundary: a quick tap (or an accidental
-    /// brush) lifts before this elapses and is a true no-op, while a deliberate
-    /// hold crosses it and starts reading. Kept small so a real hold still feels
-    /// immediate; raise it if taps still leak a read, drop it toward 0 to restore
-    /// the old "read on touch-down" feel. The rail's *steering* (slide/flick) is
-    /// not gated — only the read-start is.
-    private let minHoldToRead: Double = 0.12
+    /// How long the thumb must rest on the surface before a precision read engages.
+    /// This is the whole "tap ≠ hold" boundary: a tap (or an accidental brush)
+    /// lifts before this elapses and is a true no-op, while a deliberate hold
+    /// crosses it and starts reading. Unhurried taps on glass routinely last
+    /// 150–200 ms, so the boundary sits above that: at the old 0.12 s an ordinary
+    /// tap started a read (haptic tick, state flip to paused) and could swallow
+    /// the second tap of a double tap (`TapGestureUITests`). Tune on device; the
+    /// rail's *steering* (slide/flick) is not gated — only the read-start is.
+    private let minHoldToRead: Double = ReaderGestures.holdToReadDelay
+
+    /// The longest press that can still resolve as a tap when its hold timer has
+    /// already fired (see `dispatchSurfaceTap`). Longer presses are real holds.
+    private static let maxTapDuration: TimeInterval = 0.5
+
+    /// Touch-down time of the most recent surface press.
+    @State private var pressBeganAt: Date?
 
     /// Opt-in gesture-zone debug instrumentation. Set the `SKIM_GESTURE_DEBUG`
     /// env var (Xcode scheme) to tint the rail/canvas hit zones and log which zone
@@ -874,14 +882,19 @@ struct ReadingView: View {
                 viewModel: viewModel,
                 height: threadlineHeight(size.height),
                 onHoldRead: {
+                    dbg("threadline hold → read")
                     holdStartedInThreadline = true
                     viewModel.startHolding()
                 },
                 onRelease: {
+                    dbg("threadline release → pause")
                     viewModel.stopHolding()
                     holdStartedInThreadline = false
                 },
-                onCruiseToggle: { viewModel.toggleCruise() },
+                onCruiseToggle: {
+                    dbg("threadline double tap → cruise")
+                    viewModel.toggleCruise()
+                },
                 onOffCenterChange: { offCenter = $0 }
             )
             .frame(width: rect.width, height: rect.height)
@@ -1038,6 +1051,20 @@ struct ReadingView: View {
         // no "rail whose taps are fumbled steers" carve-out anymore — a genuine
         // slide commits an axis and never resolves as a tap, so the brake and the
         // Cruise toggle are reachable from any patch of the screen.
+        //
+        // A touch that is resolving as a tap is, by definition, not a hold. If a
+        // slow tap outlasted `minHoldToRead` and its own hold timer already began
+        // a precision read, end that read first and resolve the tap against the
+        // resting state it interrupted. Otherwise the outcome depends on whether
+        // SwiftUI delivers the drag's `onEnded` or this tap first: tap-first saw
+        // `.precisionHeld`, mapped a double tap to `.none`, and Cruise never began.
+        // Bounded to tap-length presses so "tap, then a real hold" stays a hold.
+        let pressDuration = pressBeganAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        if viewModel.state == .precisionHeld, gestureStartState != .cruisePlaying,
+           pressDuration < Self.maxTapDuration {
+            cancelHoldRead()
+            viewModel.stopHolding()
+        }
         let intent = ReaderGestures.tapIntent(tap, state: viewModel.state)
         dbg(tap == .double ? "reading surface double tap → cruise (\(intent))"
                            : "reading surface single tap → brake (\(intent))")
@@ -1163,6 +1190,7 @@ struct ReadingView: View {
             .onChanged { value in
                 if !gestureActive {
                     gestureActive = true
+                    pressBeganAt = Date()
                     gestureStartState = viewModel.state
                     gestureStartZone = ReaderGestures.zone(
                         touchX: Double(value.startLocation.x),

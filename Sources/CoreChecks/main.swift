@@ -1079,6 +1079,14 @@ do {  // plain scope — these checks don't throw
     expectEqual(ReaderGestures.holdIntent(startState: .completed), .none, "hold on the review screen -> no-op")
 }
 
+print("ReaderGestures — tap/hold boundary")
+do {
+    // An unhurried tap (~180 ms) must stay a tap; a deliberate short hold must
+    // not feel laggy. Both the surface and the Threadline band read this value.
+    expect(ReaderGestures.holdToReadDelay > 0.18, "an unhurried 180 ms tap stays below the hold boundary")
+    expect(ReaderGestures.holdToReadDelay < 0.3, "a deliberate hold starts reading within 300 ms")
+}
+
 print("ReaderGestures — global tap semantics (symmetric, side-independent)")
 do {  // plain scope — these checks don't throw
     // Double tap toggles cruise from any resting/cruising state; single tap is the

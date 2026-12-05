@@ -57,6 +57,13 @@ public enum ReaderIntent: Equatable, Sendable {
 
 public enum ReaderGestures {
 
+    /// The tap/hold boundary, shared by the open surface and the paused
+    /// Threadline band: a press must rest this long before a precision read
+    /// starts. Unhurried taps on glass routinely last 150–200 ms; at the old
+    /// 0.12 s such a tap started a read (haptic, state flip) and could swallow the
+    /// second tap of a double tap, so Cruise failed to start. Tune on device.
+    public static let holdToReadDelay: Double = 0.22
+
     /// Which zone a touch at horizontal position `touchX` falls in, given the rail
     /// occupies `controlFraction` of `width` on the reading-hand edge. The zone
     /// changes nothing anymore — hold, tap, *and* steering are all global — it
