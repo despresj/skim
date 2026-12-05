@@ -12,6 +12,10 @@ sentence, and release or tap to return to the surrounding prose.
 
 - Clipboard and manual text input.
 - `skim://read` deep links and plain-text file imports.
+- Local-first PDF import from Files or a direct public HTTPS link, with
+  PDFKit-first extraction, on-device Vision OCR fallback, reopenable side-by-side
+  Proof, section review, and source-linked reading. OCR needs no account or API
+  key.
 - ORP-anchored word display with punctuation, long-word, number, and paragraph
   pacing, plus native TeX-quality rendering for inline/display LaTeX.
 - Hold-to-read, Cruise, whole-surface speed steering, and sentence navigation.
@@ -22,17 +26,23 @@ sentence, and release or tap to return to the surrounding prose.
 - MP4 and GIF export.
 - A macOS `skim-video` command for rendering Markdown or plain text as the same
   1080×1920 Skim-paced MP4.
-- Optional BYOK OpenAI comprehension checks and paused-screen read aloud with
-  word-synchronized Threadline tracking, a slim play/pause/rate/10-second-replay
-  instrument, interruption-safe background playback, and matching controls on
-  the Lock Screen or in Control Center. Generated MP3s and word timings are
-  cached locally with a 250 MB / 30-day LRU policy.
+- Optional phrase reading, BYOK OpenAI comprehension checks, and a full-text Read
+  Aloud mode with word-synchronized tracking, forgiving browse/seek behavior, a
+  slim play/pause/rate/10-second-replay instrument, interruption-safe background
+  playback, and matching controls on the Lock Screen or in Control Center.
+  Generated MP3s and word timings are cached locally with a 250 MB / 30-day LRU
+  policy.
+- Imported PDFs can also generate a document-owned offline audiobook once,
+  resume interrupted generation at the first missing semantic chunk, and play
+  the verified local playlist with podcast-style controls after relaunch or in
+  airplane mode. Unlike Read Aloud cache entries, these assets are never evicted
+  automatically; the user removes them from the document menu.
 - A native macOS summon panel (⌥Space): clipboard and Services-menu import,
   hold-space reading, sentence capture to a plain Markdown file, recents,
   resume, and the same five themes.
 
-Phrase reading is the main unfinished product capability. The current delivery
-order is maintained in [docs/ROADMAP.md](docs/ROADMAP.md).
+The current delivery order is maintained in
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Repository layout
 
@@ -60,7 +70,14 @@ implementation for the macOS CLI.
 Start with [docs/README.md](docs/README.md), or go directly to the
 [roadmap](docs/ROADMAP.md).
 
-The original [rsvp_casual_reader_spec.md](rsvp_casual_reader_spec.md) is retained
+The implemented PDF workflow is documented in
+[pdf-import-proofing-spec.md](docs/pdf-import-proofing-spec.md).
+
+The persistent audiobook pipeline, safe production proxy contract, local
+configuration, and airplane-mode check are documented in
+[offline-document-audio.md](docs/offline-document-audio.md).
+
+The original [rsvp_casual_reader_spec.md](docs/rsvp_casual_reader_spec.md) is retained
 as historical product context; it is no longer the implementation authority.
 
 ## Verify the core

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Watch Skim sources; on any change, (re)generate the project if its file
-# set changed, build for the connected iPhone, and install (and relaunch) it.
+# set changed, build for the selected iOS device, and install (and relaunch) it.
 #
 # Usage: scripts/watch_deploy.sh
 # Stop:  Ctrl-C, or kill the background job.
@@ -8,7 +8,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-DEVICE_ID="00008140-001C28661142801C"   # Joe's iPhone (xcodebuild/devicectl UDID)
+# Joe's selected iOS hardware UDID (xcodebuild/devicectl). Falls back to the
+# iPhone when not set.
+DEVICE_ID="${SKIM_DEVICE_UDID:-00008140-001C28661142801C}"
 BUNDLE_ID="com.despresj.skim"
 DD="/Users/joe/skim/.dd"
 APP="$DD/Build/Products/Debug-iphoneos/Skim.app"
@@ -46,7 +48,7 @@ build_and_deploy() {
     return 1
   fi
 
-  log "installing on iPhone…"
+  log "installing on device…"
   if ! xcrun devicectl device install app --device "$DEVICE_ID" "$APP" >/tmp/skim_install.log 2>&1; then
     log "✗ INSTALL FAILED — see /tmp/skim_install.log"
     return 1

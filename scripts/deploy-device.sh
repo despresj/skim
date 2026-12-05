@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build-gated deploy to Joe's iPhone.
+# Build-gated deploy to a physical iOS device (defaults to Joe's iPhone).
 #
 # Builds the Skim app for the physical device and installs + launches it ONLY if
 # the build succeeds — so a broken tree never lands on the phone. Used by the
@@ -7,12 +7,12 @@
 #
 # Usage: scripts/deploy-device.sh
 # Exit:  0 = built and installed. Launch is best-effort because iOS rejects it
-# while the phone is locked. Non-zero = build or install failed.
+# while the device is locked. Non-zero = build or install failed.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-UDID="00008140-001C28661142801C"   # Joe's iPhone (hardware UDID, not the CoreDevice UUID)
+UDID="${SKIM_DEVICE_UDID:-00008140-001C28661142801C}"   # Hardware UDID, not the CoreDevice UUID
 BUNDLE_ID="com.despresj.skim"
 DD="build/dd"
 APP="$DD/Build/Products/Debug-iphoneos/Skim.app"
@@ -62,7 +62,7 @@ xcrun devicectl device install app --device "$UDID" "$APP"
 
 echo "▸ Launching…"
 if ! xcrun devicectl device process launch --device "$UDID" "$BUNDLE_ID"; then
-  echo "⚠ Installed successfully, but iOS did not allow an automatic launch (the phone may be locked)."
+  echo "⚠ Installed successfully, but iOS did not allow an automatic launch (device may be locked)."
 fi
 
 echo "✓ Deployed to device."

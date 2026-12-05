@@ -20,6 +20,11 @@ to the reader without adding configuration or performance anxiety?
   interruption-safe system playback through the Lock Screen and Control Center;
 - macOS `skim-video` Markdown/text-to-MP4 command using the shared exporter;
 - deterministic tokenizer boundaries and the core text-cleanup engine;
+- local-first PDF import on iPhone and iPad: Files or direct HTTPS input,
+  PDFKit-first extraction with on-device Vision OCR fallback, source-linked
+  reopenable Proof, editable sections, revision-safe progress, recovery, and
+  reader Source Lens
+  ([implementation contract](pdf-import-proofing-spec.md));
 - the macOS summon panel (⌥Space): clipboard and Services import through the
   cleanup engine, hold-space reading, sentence capture to plain Markdown,
   recents/resume, and themes on the shared core
@@ -62,7 +67,7 @@ to the reader without adding configuration or performance anxiety?
 ## Later — evaluate after the Mac release
 
 - native iOS Share extension;
-- PDF and Safari article extraction;
+- Safari article extraction;
 - themed MP4/GIF export;
 - alternate themed app icons.
 
