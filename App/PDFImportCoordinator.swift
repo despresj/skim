@@ -1974,9 +1974,7 @@ final class PDFImportCoordinator {
         let priorSections = try store.sections(documentId: document.id)
         let priorReads = try store.readItems(documentId: document.id)
         let readByID = Dictionary(uniqueKeysWithValues: priorReads.map { ($0.id, $0) })
-        let readBySectionID = Dictionary(uniqueKeysWithValues: priorReads.compactMap { read in
-            read.sectionId.map { ($0, read) }
-        })
+        let readBySectionID = SkimStore.newestReadBySection(priorReads)
         let priorSectionIDs = Set(priorSections.map(\.id))
 
         // Original membership wins for progress lineage. A proof-created split

@@ -2280,6 +2280,36 @@ do {
     expect(false, "document audio store association threw: \(error)")
 }
 
+print("\nSkimStore tolerates two reads on one section")
+do {
+    // Review finding #13: library refresh built `Dictionary(uniqueKeysWithValues:)`
+    // over read_items keyed by section_id, which has no unique index, so a single
+    // duplicate row would trap on every launch. The newest read must win instead.
+    let store = try SkimStore(path: ":memory:")
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let document = ImportedDocument(
+        title: "Duplicated", sourceFilename: "dup.pdf", pageCount: 1,
+        importState: .ready, createdAt: now, updatedAt: now)
+    try store.upsertDocument(document)
+    let section = DocumentSection(
+        id: "dup-section", documentId: document.id, title: "Only", ordinal: 0,
+        origin: .automatic, blockIds: [], pageStart: 0, pageEnd: 0, wordCount: 3,
+        createdAt: now, updatedAt: now)
+    try store.upsertSection(section)
+    for (id, offset) in [("older", 0.0), ("newer", 60.0)] {
+        try store.upsertReadItem(ReadItem(
+            id: id, body: "one two three", source: .pdfDocument, wordCount: 3,
+            createdAt: now, updatedAt: now.addingTimeInterval(offset),
+            documentId: document.id, sectionId: section.id, sectionOrdinal: 0))
+    }
+    let summary = try store.documentSummary(id: document.id)
+    expect(summary != nil, "document summary survives a duplicated section read")
+    expectEqual(try store.activeSection(documentId: document.id)?.id, section.id,
+                "active section resolves despite the duplicate read")
+} catch {
+    expect(false, "duplicate section read check threw: \(error)")
+}
+
 print("")
 if failures.isEmpty {
     print("All checks passed ✅")

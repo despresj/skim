@@ -1407,13 +1407,20 @@ public final class SkimStore {
 
     /// Explicit active section wins. Otherwise return the first incomplete child,
     /// then the first section for a fully completed document.
+    /// Index reads by section, keeping the most recently updated read when two
+    /// share a section. `read_items.section_id` carries no unique index, so a
+    /// trapping `Dictionary(uniqueKeysWithValues:)` here would turn one stray
+    /// duplicate row into a crash on every library refresh (every launch).
+    static func newestReadBySection(_ reads: [ReadItem]) -> [String: ReadItem] {
+        Dictionary(reads.compactMap { read in read.sectionId.map { ($0, read) } },
+                   uniquingKeysWith: { a, b in a.updatedAt >= b.updatedAt ? a : b })
+    }
+
     public func activeSection(documentId: String) throws -> DocumentSection? {
         let all = try sections(documentId: documentId)
         guard !all.isEmpty else { return nil }
         let reads = try readItems(documentId: documentId)
-        let bySection = Dictionary(uniqueKeysWithValues: reads.compactMap { read in
-            read.sectionId.map { ($0, read) }
-        })
+        let bySection = Self.newestReadBySection(reads)
         if let activeId = try document(id: documentId)?.activeSectionId,
            let active = all.first(where: { $0.id == activeId }),
            bySection[active.id]?.status != .completed {
@@ -1654,9 +1661,7 @@ public final class SkimStore {
         guard let document = try document(id: id) else { return nil }
         let sections = try sections(documentId: id)
         let reads = try readItems(documentId: id)
-        let bySection = Dictionary(uniqueKeysWithValues: reads.compactMap { read in
-            read.sectionId.map { ($0, read) }
-        })
+        let bySection = Self.newestReadBySection(reads)
         let total = sections.reduce(0) { $0 + max(0, $1.wordCount) }
         var completedWords = 0
         var completedSections = 0
