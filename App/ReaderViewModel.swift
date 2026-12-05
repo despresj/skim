@@ -256,6 +256,12 @@ final class ReaderViewModel {
     /// the Threadline mounted while narration moves `currentIndex` from measured
     /// word timestamp to measured word timestamp.
     private let readAloudProvider: (any ReadAloudProviding)?
+    /// Touch-down time of the most recent reading-surface press. Gesture
+    /// bookkeeping only (the view bounds tap-vs-hold resolution with it), so it
+    /// is unobserved: writing it never re-renders the reader. It deliberately does
+    /// not live in `ReadingView` @State — adding one more @State there measurably
+    /// kept the app from idling during narration (ReadAloudUITests timing).
+    @ObservationIgnored var surfacePressBeganAt: Date?
     @ObservationIgnored private var readAloudTask: Task<Void, Never>?
     @ObservationIgnored private var readAloudPrefetchTask: Task<PreparedReadAloudChunk, Error>?
     @ObservationIgnored private var readAloudSeekTask: Task<Void, Never>?
@@ -1842,9 +1848,7 @@ final class ReaderViewModel {
         }
         let sections = (try? store?.sections(documentId: document.id)) ?? []
         let reads = (try? store?.readItems(documentId: document.id)) ?? []
-        let readsBySection = Dictionary(uniqueKeysWithValues: reads.compactMap { read in
-            read.sectionId.map { ($0, read) }
-        })
+        let readsBySection = SkimStore.newestReadBySection(reads)
         nextDocumentSection = sections
             .filter { $0.ordinal > current.ordinal }
             .first { readsBySection[$0.id]?.status != .completed }

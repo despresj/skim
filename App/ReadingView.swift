@@ -81,8 +81,6 @@ struct ReadingView: View {
     /// already fired (see `dispatchSurfaceTap`). Longer presses are real holds.
     private static let maxTapDuration: TimeInterval = 0.5
 
-    /// Touch-down time of the most recent surface press.
-    @State private var pressBeganAt: Date?
 
     /// Opt-in gesture-zone debug instrumentation. Set the `SKIM_GESTURE_DEBUG`
     /// env var (Xcode scheme) to tint the rail/canvas hit zones and log which zone
@@ -1059,7 +1057,7 @@ struct ReadingView: View {
         // SwiftUI delivers the drag's `onEnded` or this tap first: tap-first saw
         // `.precisionHeld`, mapped a double tap to `.none`, and Cruise never began.
         // Bounded to tap-length presses so "tap, then a real hold" stays a hold.
-        let pressDuration = pressBeganAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        let pressDuration = viewModel.surfacePressBeganAt.map { Date().timeIntervalSince($0) } ?? .infinity
         if viewModel.state == .precisionHeld, gestureStartState != .cruisePlaying,
            pressDuration < Self.maxTapDuration {
             cancelHoldRead()
@@ -1190,7 +1188,7 @@ struct ReadingView: View {
             .onChanged { value in
                 if !gestureActive {
                     gestureActive = true
-                    pressBeganAt = Date()
+                    viewModel.surfacePressBeganAt = Date()
                     gestureStartState = viewModel.state
                     gestureStartZone = ReaderGestures.zone(
                         touchX: Double(value.startLocation.x),
