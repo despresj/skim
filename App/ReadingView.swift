@@ -26,6 +26,11 @@ struct ReadingView: View {
     /// the read's text, title, and current WPM at the moment it opens.
     @State private var exportVM: ExportViewModel?
 
+    /// The PDF source is deliberately opt-in chrome: a quiet page chip appears
+    /// only while parked, then opens the native Source Lens without crowding the
+    /// RSVP instrument while words are advancing.
+    @State private var showingSourceLens = false
+
     /// Defaults key for the one-time gesture coaching flag.
     private static let hintsSeenKey = "skim.hasSeenGestureHints"
 
@@ -258,6 +263,14 @@ struct ReadingView: View {
             .sheet(item: $exportVM) { vm in
                 ExportView(viewModel: vm)
             }
+            .sheet(isPresented: $showingSourceLens) {
+                if let source = viewModel.pdfSourceContext {
+                    ReaderSourceLensView(
+                        context: source,
+                        viewModel: viewModel,
+                        onDismiss: { showingSourceLens = false })
+                }
+            }
         }
     }
 
@@ -272,6 +285,8 @@ struct ReadingView: View {
         HStack(spacing: 0) {
             backToReads
             Spacer(minLength: 0)
+            sourcePageChip
+                .padding(.trailing, 8)
             overflowMenu
         }
         .padding(.horizontal, 16)
@@ -280,6 +295,29 @@ struct ReadingView: View {
         .opacity(viewModel.shouldShowPauseChrome ? 1 : 0)
         .allowsHitTesting(viewModel.shouldShowPauseChrome)
         .animation(.easeOut(duration: 0.22), value: viewModel.shouldShowPauseChrome)
+    }
+
+    @ViewBuilder
+    private var sourcePageChip: some View {
+        if !viewModel.isReadingAloud, let source = viewModel.pdfSourceContext {
+            Button { showingSourceLens = true } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("p. \(source.pageIndex + 1)")
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(Color.readingAccent)
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .background(Color.readingSurface.opacity(0.78), in: Capsule())
+                .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show PDF source, page \(source.pageIndex + 1)")
+            .accessibilityIdentifier("reader.pdf-source-chip")
+        }
     }
 
     /// App navigation back to the Reads/Recents shelf. `clearText()` saves progress
@@ -663,13 +701,17 @@ struct ReadingView: View {
         VStack(spacing: 0) {
             Group {
                 if let latex = viewModel.currentLatexSpan {
-                    LatexHero(span: latex, containerWidth: width)
+                    LatexHero(
+                        span: latex,
+                        containerWidth: width,
+                        sizeScale: viewModel.focusSize.scale)
                 } else {
                     PivotWord(word: viewModel.currentDisplayText ?? "",
                               anchorX: SkimLayout.readerPivotAnchor(for: width),
                               containerWidth: width,
                               warmth: viewModel.speedWarmth,
-                              contentWordLength: viewModel.currentDisplayContentLength)
+                              contentWordLength: viewModel.currentDisplayContentLength,
+                              sizeScale: viewModel.focusSize.scale)
                 }
             }
                 .accessibilityElement(children: .ignore)
@@ -1468,11 +1510,15 @@ private struct PivotWord: View {
     /// the meaning word itself, so the thread doesn't hop between arbitrary
     /// letters. `nil` renders word mode exactly as before.
     var contentWordLength: Int? = nil
+    /// User-selected calibration around the adaptive iPhone/iPad base size.
+    var sizeScale: CGFloat = 1
 
     // Large, rounded, and solidly weighted for a crisp, high-contrast focal word
     // that never thins out or shimmers. `baseSize` is the everyday size; long words
     // shrink toward `minSize` before any shift is considered.
-    private var baseSize: CGFloat { SkimLayout.readerHeroFontSize(for: containerWidth) }
+    private var baseSize: CGFloat {
+        SkimLayout.readerHeroFontSize(for: containerWidth) * sizeScale
+    }
     private var minSize: CGFloat { containerWidth >= 700 ? 34 : 30 }
     private let weight: UIFont.Weight = .semibold
     private let tracking: CGFloat = 0.5

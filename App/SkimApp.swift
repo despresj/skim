@@ -1,16 +1,27 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct SkimApp: App {
     @State private var viewModel: ReaderViewModel
     @State private var ideas: IdeasViewModel
+    @State private var pdfImporter: PDFImportCoordinator
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // One local SQLite store, shared by the reader (read records, resume), the
         // comprehension service, and the Ideas scratchpad. Opened once at launch;
         // `nil` if it fails, in which case all three run without persistence.
-        let store = AppStore.open()
+        let isPDFTestFixture: Bool
+#if DEBUG
+        isPDFTestFixture = ProcessInfo.processInfo.environment["SKIM_PDF_SAMPLE"] == "1"
+#else
+        isPDFTestFixture = false
+#endif
+        // UI verification must not inherit an interrupted import from another
+        // simulator run. Its isolated in-memory graph and process-scoped source
+        // root exercise the real importer without mutating a developer library.
+        let store = isPDFTestFixture ? (try? SkimStore(path: ":memory:")) : AppStore.open()
 #if DEBUG
         // A deterministic saved-reads shelf for end-to-end tab/pinning checks.
         // Existing fixture rows are never overwritten, which lets the UI test
@@ -20,6 +31,25 @@ struct SkimApp: App {
             Self.seedPinnedTabsFixture(in: store)
         }
 #endif
+        // PDF sources, normalized narration text, and document-owned audio all
+        // share the same durable UUID directory convention.
+        let documentsDirectory: URL?
+        if isPDFTestFixture {
+            let fixtureRoot = FileManager.default.temporaryDirectory
+                .appendingPathComponent(
+                    "Skim-PDF-UI-\(ProcessInfo.processInfo.processIdentifier)",
+                    isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(
+                    at: fixtureRoot,
+                    withIntermediateDirectories: true)
+                documentsDirectory = fixtureRoot
+            } catch {
+                documentsDirectory = nil
+            }
+        } else {
+            documentsDirectory = try? AppStore.documentsDirectory()
+        }
         let settings = AISettings()
         let keyStore: any APIKeyStore
         let readAloudProvider: any ReadAloudProviding
@@ -54,23 +84,45 @@ struct SkimApp: App {
             keyStore: keyStore,
             provider: OpenAIComprehensionProvider(),
             settings: settings)
-        _viewModel = State(initialValue: ReaderViewModel(
+        let speechService = DocumentSpeechServiceFactory.make(keyStore: keyStore)
+        let documentAudio = DocumentAudioGenerationCoordinator(
+            store: store,
+            assets: documentsDirectory.map { DocumentAudioAssetStore(rootURL: $0) },
+            speech: speechService)
+        let documentAudioPlayer = DocumentAudioPlayer()
+        let reader = ReaderViewModel(
             store: store,
             comprehension: service,
-            readAloudProvider: readAloudProvider))
+            readAloudProvider: readAloudProvider,
+            documentAudio: documentAudio,
+            documentAudioPlayer: documentAudioPlayer)
+        // A PDF must never appear successfully imported from a purgeable temp
+        // directory. If Application Support is unavailable, the coordinator
+        // presents a recoverable storage error and leaves ordinary reading on.
+        _viewModel = State(initialValue: reader)
         _ideas = State(initialValue: IdeasViewModel(store: store))
+        _pdfImporter = State(initialValue: PDFImportCoordinator(
+            store: store,
+            documentsDirectory: documentsDirectory))
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView(viewModel: viewModel, ideas: ideas)
+            ContentView(viewModel: viewModel, ideas: ideas, pdfImporter: pdfImporter)
                 // Dev shortcut: `SKIM_SAMPLE` (set in the Xcode scheme or the
                 // launch env) preloads sample prose instead of the clipboard, so
                 // the reading surface can be opened without a copy step.
                 .task {
+                    viewModel.documentAudio.recoverInterruptedJobs()
 #if DEBUG
                     if ProcessInfo.processInfo.environment["SKIM_PINNED_TABS_FIXTURE"] == "1" {
                         viewModel.openRecents()
+                        return
+                    }
+                    if ProcessInfo.processInfo.environment["SKIM_PDF_SAMPLE"] == "1",
+                       let source = try? DebugPDFFixture.make() {
+                        viewModel.overlayPresented()
+                        pdfImporter.importFile(source)
                         return
                     }
 #endif
@@ -84,6 +136,8 @@ struct SkimApp: App {
                             viewModel.toggleReadAloud()
                         }
 #endif
+                    } else {
+                        pdfImporter.offerRecoveryIfNeeded()
                     }
                 }
                 // The single delivery hook for inbound URLs — iOS routes cold
@@ -93,7 +147,12 @@ struct SkimApp: App {
                 // full text; a `skim://read` deep link arrives by scheme.
                 .onOpenURL { url in
                     if url.isFileURL {
-                        viewModel.handleFileURL(url)
+                        if Self.isPDF(url) {
+                            viewModel.overlayPresented()
+                            pdfImporter.importFile(url)
+                        } else {
+                            viewModel.handleFileURL(url)
+                        }
                     } else {
                         viewModel.handleDeepLink(url)
                     }
@@ -109,6 +168,14 @@ struct SkimApp: App {
                 viewModel.pauseForBackground()
             }
         }
+    }
+
+    private static func isPDF(_ url: URL) -> Bool {
+        if url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame { return true }
+        if let contentType = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType {
+            return contentType.conforms(to: .pdf)
+        }
+        return false
     }
 
 #if DEBUG

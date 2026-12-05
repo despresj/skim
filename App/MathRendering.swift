@@ -38,8 +38,11 @@ enum LatexImageFactory {
 struct LatexHero: View {
     let span: LatexSpan
     let containerWidth: CGFloat
+    var sizeScale: CGFloat = 1
 
-    private var fontSize: CGFloat { SkimLayout.readerHeroFontSize(for: containerWidth) }
+    private var fontSize: CGFloat {
+        SkimLayout.readerHeroFontSize(for: containerWidth) * sizeScale
+    }
     private var maxHeight: CGFloat { containerWidth >= 700 ? 106 : 92 }
     private let sideMargin: CGFloat = 20
 

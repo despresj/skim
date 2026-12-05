@@ -36,6 +36,9 @@ targets:
       properties:
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
+        # Imports are copied into Skim's protected Application Support store;
+        # the app never edits a Files-provider document in place.
+        LSSupportsOpeningDocumentsInPlace: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         "UISupportedInterfaceOrientations~ipad":
           - UIInterfaceOrientationPortrait
@@ -47,6 +50,11 @@ targets:
         # the user moves to another app, and remains available to Now Playing.
         UIBackgroundModes:
           - audio
+        # HTTPS endpoint owned by the Skim deployment. It proxies the OpenAI
+        # Speech API so the production binary never contains an OpenAI secret.
+        # Leave empty for ordinary builds; Debug can use the existing Keychain
+        # BYOK path, while Release reports that generation is not configured.
+        SkimSpeechProxyURL: $(SKIM_SPEECH_PROXY_URL)
         # Register skim://read so iOS Shortcuts / deep links route text and URLs
         # straight into the reader (see DeepLinkParser).
         CFBundleURLTypes:
@@ -64,6 +72,14 @@ targets:
             LSItemContentTypes:
               - public.plain-text
               - public.text
+          # PDFs never enter the plain-text loading path. They are copied into
+          # Skim's private document store, extracted locally, and opened in the
+          # proofing workspace before they become a read.
+          - CFBundleTypeName: PDF Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.despresj.skim

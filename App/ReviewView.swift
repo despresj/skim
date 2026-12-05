@@ -171,6 +171,17 @@ struct ReviewView: View {
         VStack(spacing: 12) {
             comprehensionRow
 
+            if let next = viewModel.nextDocumentSection {
+                Button {
+                    viewModel.continueToNextDocumentSection()
+                } label: {
+                    Label("Continue to \(next.title)", systemImage: "arrow.right")
+                        .lineLimit(1)
+                }
+                .buttonStyle(PrimaryPillStyle())
+                .accessibilityIdentifier("review.continue-next-section")
+            }
+
             Button {
                 viewModel.readAgain()
             } label: {

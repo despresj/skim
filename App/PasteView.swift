@@ -13,6 +13,7 @@ import SwiftUI
 /// iOS withheld the copied text from the automatic read.
 struct PasteView: View {
     let viewModel: ReaderViewModel
+    let pdfImporter: PDFImportCoordinator
 
     /// What the user has typed or pasted. When it settles into usable text, the
     /// reader loads it automatically (see the debounce in `.task` below).
@@ -41,6 +42,9 @@ struct PasteView: View {
 
                         useClipboard
                             .padding(.top, 14)
+
+                        importPDF
+                            .padding(.top, 9)
 
                         // Twice the slack below the content as above pins it high.
                         Spacer(minLength: 24)
@@ -153,6 +157,30 @@ struct PasteView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open recents")
+    }
+
+    /// PDFs are a deliberate source workflow rather than another auto-load path:
+    /// the original will be retained and Proof always comes before reading.
+    private var importPDF: some View {
+        Button {
+            viewModel.overlayPresented()
+            pdfImporter.presentSourceChoice()
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("Import a PDF")
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .foregroundStyle(Color.readingMuted)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .background(Color.readingSurface.opacity(0.5), in: Capsule())
+            .overlay(Capsule().stroke(Color.readingBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Choose a file or enter a direct PDF link")
+        .accessibilityIdentifier("paste.import-pdf")
     }
 
     // MARK: Header

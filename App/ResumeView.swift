@@ -8,7 +8,8 @@ import SwiftUI
 /// file manager.
 struct ResumeView: View {
     let viewModel: ReaderViewModel
-    let candidate: ReadItem
+    let candidate: ReadItem?
+    let onReviewPDF: (String) -> Void
 
     private enum ShelfTab: String, CaseIterable {
         case recent = "Recent"
@@ -24,12 +25,17 @@ struct ResumeView: View {
 
     /// The read currently being renamed (drives the rename alert), plus its working title.
     @State private var renaming: ReadItem?
+    @State private var renamingDocument: ImportedDocumentSummary?
     @State private var renameDraft = ""
     @State private var selectedTab: ShelfTab = .recent
+    @State private var expandedDocumentIDs: Set<String> = []
+    @State private var deletingDocument: ImportedDocumentSummary?
+    @State private var deletingSource: ImportedDocumentSummary?
+    @State private var removingAudio: ImportedDocumentSummary?
 
     /// Recent reads other than the hero candidate (which already has its own card).
     private var others: [ReadItem] {
-        viewModel.recents.filter { $0.id != candidate.id }
+        viewModel.recents.filter { $0.id != candidate?.id }
     }
 
     var body: some View {
@@ -57,7 +63,13 @@ struct ResumeView: View {
             .frame(maxWidth: SkimLayout.shelfColumnMaxWidth)
             .frame(maxWidth: .infinity)
         }
-        .onAppear { viewModel.refreshRecents() }
+        .onAppear {
+            viewModel.refreshRecents()
+            if expandedDocumentIDs.isEmpty,
+               let first = viewModel.documentSummaries.first {
+                expandedDocumentIDs.insert(first.document.id)
+            }
+        }
         .overlay(alignment: .topLeading) {
             // Settings is one app-level sheet (see ContentView) so it survives
             // live theme swaps; the gear just asks the view model to present it.
@@ -75,6 +87,67 @@ struct ResumeView: View {
                 if let item = renaming { viewModel.renameRead(item, title: renameDraft) }
                 renaming = nil
             }
+        }
+        .alert("Rename PDF", isPresented: Binding(
+            get: { renamingDocument != nil },
+            set: { if !$0 { renamingDocument = nil } }
+        )) {
+            TextField("Title", text: $renameDraft)
+            Button("Cancel", role: .cancel) { renamingDocument = nil }
+            Button("Save") {
+                if let document = renamingDocument {
+                    viewModel.renameDocument(document, title: renameDraft)
+                }
+                renamingDocument = nil
+            }
+        }
+        .confirmationDialog(
+            "Delete retained PDF source?",
+            isPresented: Binding(
+                get: { deletingSource != nil },
+                set: { if !$0 { deletingSource = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete source file", role: .destructive) {
+                if let document = deletingSource { viewModel.deleteDocumentSource(document) }
+                deletingSource = nil
+            }
+            Button("Cancel", role: .cancel) { deletingSource = nil }
+        } message: {
+            Text("The parsed sections and your reading progress will remain. Source Lens will no longer be available.")
+        }
+        .confirmationDialog(
+            "Delete this imported PDF?",
+            isPresented: Binding(
+                get: { deletingDocument != nil },
+                set: { if !$0 { deletingDocument = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete PDF and parsed text", role: .destructive) {
+                if let document = deletingDocument { viewModel.deleteDocument(document) }
+                deletingDocument = nil
+            }
+            Button("Cancel", role: .cancel) { deletingDocument = nil }
+        } message: {
+            Text("This removes the source file, normalized text, generated audio, every parsed section, flags, and reading progress.")
+        }
+        .confirmationDialog(
+            "Remove downloaded audio?",
+            isPresented: Binding(
+                get: { removingAudio != nil },
+                set: { if !$0 { removingAudio = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove audio", role: .destructive) {
+                if let document = removingAudio { viewModel.removeDocumentAudio(document) }
+                removingAudio = nil
+            }
+            Button("Cancel", role: .cancel) { removingAudio = nil }
+        } message: {
+            Text("The PDF, normalized reading text, sections, and reading progress will remain. Audio can be generated again later.")
         }
     }
 
@@ -94,6 +167,11 @@ struct ResumeView: View {
     private func beginRename(_ item: ReadItem) {
         renameDraft = item.title ?? ""
         renaming = item
+    }
+
+    private func beginRename(_ summary: ImportedDocumentSummary) {
+        renameDraft = summary.document.title
+        renamingDocument = summary
     }
 
     /// The hero card's metadata line — "7% · 1:42 · File" — built as one mixed-color
@@ -164,7 +242,7 @@ struct ResumeView: View {
 
     // MARK: Resume hero card
 
-    private var resumeCard: some View {
+    private func resumeCard(_ candidate: ReadItem) -> some View {
         Button { viewModel.resume(candidate) } label: {
             VStack(alignment: .leading, spacing: 14) {
                 Text(candidate.title ?? "Untitled")
@@ -208,25 +286,57 @@ struct ResumeView: View {
     // MARK: Recent / Pinned shelves
 
     private var recentShelf: some View {
-        VStack(spacing: 0) {
-            resumeCard
-                .padding(.top, 16)
-                .padding(.horizontal, 24)
+        List {
+            if let message = viewModel.documentLibraryMessage {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle")
+                        .foregroundStyle(Color.readingAccent)
+                    Text(message)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.readingMuted)
+                    Spacer(minLength: 4)
+                    Button { viewModel.clearDocumentLibraryMessage() } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss message")
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
 
-            if others.isEmpty {
-                Spacer(minLength: 24)
-            } else {
-                shelfLabel("More recent")
-                    .padding(.top, 24)
-                    .padding(.horizontal, 30)
-                readList(others)
+            if let candidate {
+                resumeCard(candidate)
+                    .listRowInsets(EdgeInsets(top: 14, leading: 24, bottom: 8, trailing: 24))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
+            if !viewModel.documentSummaries.isEmpty {
+                Section {
+                    ForEach(viewModel.documentSummaries, id: \.document.id) { summary in
+                        documentRow(summary)
+                    }
+                } header: {
+                    shelfLabel("PDF documents")
+                }
+            }
+
+            if !others.isEmpty {
+                Section {
+                    readRows(others)
+                } header: {
+                    shelfLabel(candidate == nil ? "Recent notes" : "More recent")
+                }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 
     @ViewBuilder
     private var pinnedShelf: some View {
-        if viewModel.pinnedReads.isEmpty {
+        if viewModel.pinnedReads.isEmpty && viewModel.pinnedDocuments.isEmpty {
             VStack(spacing: 10) {
                 Spacer()
                 Image(systemName: "pin")
@@ -235,7 +345,7 @@ struct ResumeView: View {
                 Text("No pinned notes yet")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Color.readingForeground)
-                Text("Tap the pin beside any note to keep it here.")
+                Text("Tap the pin beside any PDF or note to keep it here.")
                     .font(.system(size: 13))
                     .foregroundStyle(Color.readingMuted)
                     .multilineTextAlignment(.center)
@@ -245,8 +355,26 @@ struct ResumeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("resume.pinned.empty")
         } else {
-            readList(viewModel.pinnedReads)
-                .padding(.top, 8)
+            List {
+                if !viewModel.pinnedDocuments.isEmpty {
+                    Section {
+                        ForEach(viewModel.pinnedDocuments, id: \.document.id) { summary in
+                            documentRow(summary)
+                        }
+                    } header: {
+                        shelfLabel("PDF documents")
+                    }
+                }
+                if !viewModel.pinnedReads.isEmpty {
+                    Section {
+                        readRows(viewModel.pinnedReads)
+                    } header: {
+                        shelfLabel("Notes")
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
     }
 
@@ -259,41 +387,302 @@ struct ResumeView: View {
         }
     }
 
-    private func readList(_ items: [ReadItem]) -> some View {
-        List {
-            ForEach(items) { item in
-                HStack(spacing: 4) {
-                    ArmedDeleteButton { viewModel.deleteRead(item) }
+    private func documentRow(_ summary: ImportedDocumentSummary) -> some View {
+        let document = summary.document
+        let expanded = expandedDocumentIDs.contains(document.id)
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        if expanded {
+                            expandedDocumentIDs.remove(document.id)
+                        } else {
+                            expandedDocumentIDs.insert(document.id)
+                        }
+                    }
+                } label: {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readingMuted)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "Hide sections" : "Show sections")
 
-                    Button { viewModel.resume(item) } label: {
-                        RecentRow(item: item, estimate: viewModel.readTimeEstimate(for: item))
-                    }
-                    .buttonStyle(.plain)
+                Button { viewModel.resumeDocument(summary) } label: {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 7) {
+                            Image(systemName: "doc.richtext")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color.readingAccent)
+                            Text(document.title)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Color.readingForeground)
+                                .lineLimit(1)
+                        }
 
-                    PinButton(item: item) { viewModel.togglePinned(item) }
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparatorTint(Color.readingBorder)
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    Button { viewModel.togglePinned(item) } label: {
-                        Label(item.isPinned ? "Unpin" : "Pin",
-                              systemImage: item.isPinned ? "pin.slash" : "pin")
+                        ProgressBar(fraction: summary.progress)
+
+                        Text(documentMetadata(summary))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.readingMuted)
+                            .monospacedDigit()
                     }
-                    .tint(Color.readingAccent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) { viewModel.deleteRead(item) } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                    Button { beginRename(item) } label: {
-                        Label("Rename", systemImage: "pencil")
-                    }
-                    .tint(Color.readingAccent)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Read \(document.title)")
+
+                DocumentPinButton(summary: summary) {
+                    viewModel.toggleDocumentPinned(summary)
                 }
+
+                Menu {
+                    if case .ready = viewModel.documentAudioMetadata(for: summary)?.state {
+                        Button { viewModel.listenToDocumentAudio(summary) } label: {
+                            Label("Listen", systemImage: "headphones")
+                        }
+                    }
+                    if document.sourceAvailability == .retained,
+                       document.localSourcePath != nil {
+                        Button { onReviewPDF(document.id) } label: {
+                            Label("Review Proof", systemImage: "rectangle.split.2x1")
+                        }
+                    }
+                    Button { beginRename(summary) } label: {
+                        Label("Rename PDF", systemImage: "pencil")
+                    }
+                    if document.sourceAvailability == .retained,
+                       document.localSourcePath != nil {
+                        Button(role: .destructive) { deletingSource = summary } label: {
+                            Label("Delete source file", systemImage: "doc.badge.minus")
+                        }
+                    }
+                    if let audio = viewModel.documentAudioMetadata(for: summary),
+                       audio.state != .none {
+                        Button(role: .destructive) { removingAudio = summary } label: {
+                            Label("Remove downloaded audio", systemImage: "waveform.badge.minus")
+                        }
+                    }
+                    Divider()
+                    Button(role: .destructive) { deletingDocument = summary } label: {
+                        Label("Delete imported PDF", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.readingMuted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More actions for \(document.title)")
+            }
+
+            documentAudioRow(summary)
+
+            if expanded {
+                VStack(spacing: 0) {
+                    ForEach(summary.sections) { section in
+                        let item = viewModel.readItem(for: section)
+                        Button { viewModel.resumeSection(section) } label: {
+                            HStack(spacing: 10) {
+                                Rectangle()
+                                    .fill(Color.readingBorder)
+                                    .frame(width: 1, height: 34)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(section.title)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(Color.readingForeground)
+                                        .lineLimit(1)
+                                    Text(sectionMetadata(section, item: item))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Color.readingMuted)
+                                }
+                                Spacer(minLength: 6)
+                                Image(systemName: item?.status == .completed
+                                      ? "checkmark.circle.fill" : "play.circle")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(item?.status == .completed
+                                                     ? Color.readingAccent : Color.readingMuted)
+                            }
+                            .padding(.leading, 42)
+                            .padding(.trailing, 8)
+                            .padding(.vertical, 7)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("resume.pdf.section.\(section.id)")
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .padding(.vertical, 7)
+        .listRowBackground(Color.clear)
+        .listRowSeparatorTint(Color.readingBorder)
+        .accessibilityIdentifier("resume.pdf.document.\(document.id)")
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button { viewModel.toggleDocumentPinned(summary) } label: {
+                Label(document.isPinned ? "Unpin" : "Pin",
+                      systemImage: document.isPinned ? "pin.slash" : "pin")
+            }
+            .tint(Color.readingAccent)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) { deletingDocument = summary } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            Button { beginRename(summary) } label: {
+                Label("Rename", systemImage: "pencil")
+            }
+            .tint(Color.readingAccent)
+        }
+    }
+
+    @ViewBuilder
+    private func documentAudioRow(_ summary: ImportedDocumentSummary) -> some View {
+        let metadata = viewModel.documentAudioMetadata(for: summary)
+        HStack(spacing: 10) {
+            Image(systemName: "waveform")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.readingAccent)
+                .frame(width: 24)
+
+            switch metadata?.state ?? .none {
+            case .none:
+                audioAction("Generate Audio", systemImage: "sparkles") {
+                    viewModel.generateDocumentAudio(summary)
+                }
+            case .preparing:
+                audioProgress(label: "Preparing Audio", progress: 0)
+                cancelAudioButton(summary)
+            case .generating(let progress):
+                audioProgress(
+                    label: "Generating Audio — \(Int((progress * 100).rounded()))%",
+                    progress: progress)
+                cancelAudioButton(summary)
+            case .paused(let progress):
+                audioAction(
+                    "Resume Audio · \(Int((progress * 100).rounded()))% saved",
+                    systemImage: "arrow.clockwise") {
+                    viewModel.generateDocumentAudio(summary)
+                }
+            case .ready:
+                audioAction("Listen", systemImage: "headphones") {
+                    viewModel.listenToDocumentAudio(summary)
+                }
+                if let metadata, metadata.byteCount > 0 {
+                    Text(ByteCountFormatter.string(
+                        fromByteCount: metadata.byteCount,
+                        countStyle: .file))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.readingMuted)
+                }
+            case .failed(let message):
+                VStack(alignment: .leading, spacing: 3) {
+                    audioAction("Resume Audio", systemImage: "arrow.clockwise") {
+                        viewModel.generateDocumentAudio(summary)
+                    }
+                    Text(message)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.readingMuted)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 48)
+        .padding(.trailing, 8)
+        .padding(.vertical, 5)
+        .accessibilityIdentifier("resume.pdf.audio.\(summary.document.id)")
+    }
+
+    private func audioAction(
+        _ title: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.readingForeground)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.readingAccent.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func audioProgress(label: String, progress: Double) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.readingForeground)
+            ProgressView(value: progress)
+                .tint(Color.readingAccent)
+                .frame(maxWidth: 180)
+        }
+    }
+
+    private func cancelAudioButton(_ summary: ImportedDocumentSummary) -> some View {
+        Button("Cancel") { viewModel.cancelDocumentAudioGeneration(summary) }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Color.readingMuted)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel audio generation")
+    }
+
+    private func documentMetadata(_ summary: ImportedDocumentSummary) -> String {
+        let progress = Int((summary.progress * 100).rounded())
+        let sectionWord = summary.sections.count == 1 ? "section" : "sections"
+        let source = summary.document.sourceAvailability == .retained ? "Source kept" : "Text only"
+        return "\(progress)%  ·  \(summary.completedSectionCount)/\(summary.sections.count) \(sectionWord)  ·  \(source)"
+    }
+
+    private func sectionMetadata(_ section: DocumentSection, item: ReadItem?) -> String {
+        let pages = section.pageStart == section.pageEnd
+            ? "p. \(section.pageStart + 1)"
+            : "pp. \(section.pageStart + 1)–\(section.pageEnd + 1)"
+        guard let item else { return pages }
+        let status = item.status == .completed
+            ? "Finished"
+            : "\(Int((ReadProgress.fraction(item) * 100).rounded()))%"
+        return "\(status)  ·  \(pages)"
+    }
+
+    @ViewBuilder
+    private func readRows(_ items: [ReadItem]) -> some View {
+        ForEach(items) { item in
+            HStack(spacing: 4) {
+                ArmedDeleteButton { viewModel.deleteRead(item) }
+
+                Button { viewModel.resume(item) } label: {
+                    RecentRow(item: item, estimate: viewModel.readTimeEstimate(for: item))
+                }
+                .buttonStyle(.plain)
+
+                PinButton(item: item) { viewModel.togglePinned(item) }
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(Color.readingBorder)
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                Button { viewModel.togglePinned(item) } label: {
+                    Label(item.isPinned ? "Unpin" : "Pin",
+                          systemImage: item.isPinned ? "pin.slash" : "pin")
+                }
+                .tint(Color.readingAccent)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button(role: .destructive) { viewModel.deleteRead(item) } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                Button { beginRename(item) } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+                .tint(Color.readingAccent)
+            }
+        }
     }
 
     // MARK: New text
@@ -327,6 +716,26 @@ private struct PinButton: View {
     }
 
     private var title: String { item.title ?? "Untitled" }
+}
+
+private struct DocumentPinButton: View {
+    let summary: ImportedDocumentSummary
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            Image(systemName: summary.document.isPinned ? "pin.fill" : "pin")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(summary.document.isPinned ? Color.readingAccent : Color.readingMuted)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(summary.document.isPinned
+                            ? "Unpin \(summary.document.title)"
+                            : "Pin \(summary.document.title)")
+        .accessibilityIdentifier("resume.pdf.pin.\(summary.document.id)")
+    }
 }
 
 /// One recent read in the list: title, then a muted "progress · time · source"
@@ -453,6 +862,7 @@ enum ReadProgress {
         case .shareSheet: return "Shared"
         case .deepLink:   return "Link"
         case .manual:     return "Pasted"
+        case .pdfDocument:return "PDF"
         }
     }
 }

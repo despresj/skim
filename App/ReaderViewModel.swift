@@ -4,6 +4,43 @@ import UIKit
 import AVFoundation
 import MediaPlayer
 
+/// The smallest trustworthy join between the canonical reader cursor and the
+/// retained PDF. Geometry remains page-normalized so the same value can drive a
+/// compact Source Lens crop or the full native PDFKit page viewer.
+struct ReaderPDFSourceContext: Identifiable, Equatable {
+    var documentID: String
+    var sectionID: String
+    var blockID: String
+    var sourceURL: URL
+    var pageIndex: Int
+    var region: PDFNormalizedRect
+    var highlights: [PDFNormalizedRect]
+    var granularity: SourceAlignmentGranularity
+    var confidence: Double
+    var sourceRegion: SourceRegion
+
+    var id: String { "\(blockID):\(pageIndex):\(region.x):\(region.y)" }
+
+    var matchLabel: String {
+        switch granularity {
+        case .word: return "Exact word match"
+        case .sentence: return "Matched sentence"
+        case .block: return "Matched passage"
+        case .page: return "Matched page"
+        case .unmapped: return "Approximate source"
+        }
+    }
+}
+
+/// The durable outcome of asking Source Lens to flag its matched passage.
+/// Callers distinguish a newly committed insert from a pre-existing flag and
+/// from a storage failure, so the UI never celebrates work that was not saved.
+enum PDFSourceFlagResult: Equatable {
+    case inserted
+    case alreadyFlagged
+    case failed
+}
+
 /// Owns the reading session: clipboard loading, tokenization, the playback loop,
 /// and the reader state machine. The view layer only reads this and forwards
 /// gesture intent (`startHolding` / `stopHolding`).
@@ -48,7 +85,14 @@ final class ReaderViewModel {
         // part of this: it behaves like audio and may continue on the Lock Screen.
         // didSet never fires for the initial value, hence the explicit
         // `applyScreenWake()` at the end of `init`.
-        didSet { applyScreenWake() }
+        didSet {
+            applyScreenWake()
+            if state == .ready || state == .paused {
+                refreshPDFSourceContext()
+            } else if state == .idle || state == .completed {
+                pdfSourceContext = nil
+            }
+        }
     }
 
     /// Mirrors `ScreenWake.shouldStayAwake` into UIKit: the screen stays lit
@@ -130,6 +174,24 @@ final class ReaderViewModel {
             rebuildPhrases()
             alignToPhraseStart()
         }
+    }
+
+    /// The three reader typography calibrations. Defaults are opinionated toward
+    /// an immersive focal word and generously led 20-point context prose, while
+    /// keeping a compact and an accessibility-forward choice one tap away.
+    var focusSize: FocusSizePreference = UserDefaults.standard.string(forKey: "skim.focusSize")
+        .flatMap(FocusSizePreference.init(rawValue:)) ?? .balanced {
+        didSet { UserDefaults.standard.set(focusSize.rawValue, forKey: "skim.focusSize") }
+    }
+
+    var proseSize: ProseSizePreference = UserDefaults.standard.string(forKey: "skim.proseSize")
+        .flatMap(ProseSizePreference.init(rawValue:)) ?? .comfortable {
+        didSet { UserDefaults.standard.set(proseSize.rawValue, forKey: "skim.proseSize") }
+    }
+
+    var proseSpacing: ProseSpacingPreference = UserDefaults.standard.string(forKey: "skim.proseSpacing")
+        .flatMap(ProseSpacingPreference.init(rawValue:)) ?? .open {
+        didSet { UserDefaults.standard.set(proseSpacing.rawValue, forKey: "skim.proseSpacing") }
     }
 
     /// The selected color theme. Persisted, and mirrored into `SkimTheme.current`
@@ -287,6 +349,12 @@ final class ReaderViewModel {
     /// wired (e.g. previews). Pre-generation is kicked off here on load.
     let comprehension: ComprehensionService?
 
+    /// Long-form, document-owned narration is separate from the transient
+    /// highlighted-word Read Aloud transport, but both remain coordinated here
+    /// so only one system audio route is active at a time.
+    let documentAudio: DocumentAudioGenerationCoordinator
+    let documentAudioPlayer: DocumentAudioPlayer
+
     /// The `read_items.id` of the record backing the current session, set when a
     /// read is recorded on load. Lets a jotted idea point back at this read, and
     /// drives position autosave. `nil` with nothing loaded.
@@ -297,10 +365,17 @@ final class ReaderViewModel {
     private var resumeCruiseAfterOverlay = false
 
     init(store: SkimStore? = nil, comprehension: ComprehensionService? = nil,
-         readAloudProvider: (any ReadAloudProviding)? = nil) {
+         readAloudProvider: (any ReadAloudProviding)? = nil,
+         documentAudio: DocumentAudioGenerationCoordinator? = nil,
+         documentAudioPlayer: DocumentAudioPlayer? = nil) {
         self.store = store
         self.comprehension = comprehension
         self.readAloudProvider = readAloudProvider
+        self.documentAudio = documentAudio ?? DocumentAudioGenerationCoordinator(
+            store: store,
+            assets: nil,
+            speech: UnavailableSpeechGenerationService())
+        self.documentAudioPlayer = documentAudioPlayer ?? DocumentAudioPlayer()
         let savedNarrationRate = UserDefaults.standard.double(forKey: "skim.readAloudRate")
         if savedNarrationRate > 0 {
             readAloudRate = Self.readAloudRates.min {
@@ -345,6 +420,27 @@ final class ReaderViewModel {
     /// Every read the user has pinned, newest-read first. This is loaded
     /// independently of the 20-item Recent shelf so an older pin never vanishes.
     private(set) var pinnedReads: [ReadItem] = []
+
+    /// Ready imported PDFs are top-level library entries. Their generated child
+    /// reads intentionally stay out of the legacy recents arrays above.
+    private(set) var documentSummaries: [ImportedDocumentSummary] = []
+    private(set) var documentReadItems: [String: [ReadItem]] = [:]
+
+    /// A document-only library still needs a route even when there is no legacy
+    /// read available to act as `pendingResume`'s hero card.
+    private(set) var isLibraryPresented = false
+
+    /// PDF lineage for the currently loaded section and cursor. Nil for ordinary
+    /// notes, unavailable/deleted sources, and blocks without honest geometry.
+    private(set) var pdfSourceContext: ReaderPDFSourceContext?
+    private(set) var currentDocument: ImportedDocument?
+    private(set) var currentDocumentSection: DocumentSection?
+    private(set) var nextDocumentSection: DocumentSection?
+
+    /// A short, non-blocking result message for destructive library operations.
+    /// The shelf renders this as a calm inline note rather than inventing alerts
+    /// for successful work.
+    private(set) var documentLibraryMessage: String?
 
     /// True when the New Text (paste) screen was opened *from* Reads — so it can
     /// show a "‹ Reads" back button that actually leads somewhere. Reads is the
@@ -702,9 +798,11 @@ final class ReaderViewModel {
         anchors = result.anchors
         rebuildPhrases()
         currentIndex = 0
+        clearPDFReadingContext()
         state = tokens.isEmpty ? .idle : .ready
         gentleStartEligible = !tokens.isEmpty
         pendingResume = nil
+        isLibraryPresented = false
         canReturnToReads = false
         // A parked manual read shows the user's chosen cruising band. Once a fresh
         // hands-free start begins, `startFreshCruise` installs the opening floor.
@@ -813,11 +911,14 @@ final class ReaderViewModel {
         loadedText = nil
         currentIndex = 0
         currentReadId = nil
+        clearPDFReadingContext()
         state = .idle
         canReturnToReads = false
         // Back out to the library if there's anything to resume, else the paste
         // screen — so recents stay reachable, not just offered at cold launch.
         refreshPendingResume()
+        refreshRecents()
+        isLibraryPresented = pendingResume != nil || !documentSummaries.isEmpty
     }
 
     // MARK: Navigation (rail flicks)
@@ -859,6 +960,7 @@ final class ReaderViewModel {
         } else if state == .paused {
             pausedRepositioned = true
             bumpRecenter()
+            refreshPDFSourceContext()
         }
     }
 
@@ -876,6 +978,7 @@ final class ReaderViewModel {
         if state == .paused {
             pausedRepositioned = true
             bumpRecenter()
+            refreshPDFSourceContext()
         }
     }
 
@@ -957,6 +1060,7 @@ final class ReaderViewModel {
         currentIndex = target
         pausedRepositioned = true
         bumpRecenter()
+        refreshPDFSourceContext()
     }
 
     /// The finger lifted off the scrubber. We've already landed on the selected
@@ -1238,7 +1342,9 @@ final class ReaderViewModel {
     /// read if there is one, otherwise drop to the calm paste screen.
     private func offerResumeOrIdle() {
         refreshPendingResume()
-        if pendingResume == nil { state = .idle }
+        refreshRecents()
+        isLibraryPresented = pendingResume != nil || !documentSummaries.isEmpty
+        if pendingResume == nil && documentSummaries.isEmpty { state = .idle }
     }
 
     /// Re-read the resume candidate from the store. Sets `pendingResume` to the most
@@ -1252,6 +1358,11 @@ final class ReaderViewModel {
     func refreshRecents() {
         recents = (try? store?.recentReads(limit: 20)) ?? []
         pinnedReads = (try? store?.pinnedReads()) ?? []
+        documentSummaries = (try? store?.documentSummaries()) ?? []
+        documentReadItems = Dictionary(uniqueKeysWithValues: documentSummaries.map { summary in
+            let reads = (try? store?.readItems(documentId: summary.document.id)) ?? []
+            return (summary.document.id, reads)
+        })
     }
 
     /// Open a stored read: restore its body, speed, and reading hand, and arm the
@@ -1275,12 +1386,14 @@ final class ReaderViewModel {
         let toks = result.readingTokens
         guard !toks.isEmpty else { return }
         pendingResume = nil
+        isLibraryPresented = false
         canReturnToReads = false
         loadedText = item.body
         tokens = toks
         anchors = result.anchors
         rebuildPhrases()
         currentReadId = item.id
+        adoptPDFReadingContext(for: item)
         // A position saved by a different segmentation version resumes by its
         // character offset (the durable anchor), not by its stale token index.
         let savedIndex: Int
@@ -1318,6 +1431,7 @@ final class ReaderViewModel {
     /// untouched on disk. We came *from* Reads, so New Text can offer a way back.
     func dismissResume() {
         pendingResume = nil
+        isLibraryPresented = false
         state = .idle
         canReturnToReads = true
     }
@@ -1326,7 +1440,9 @@ final class ReaderViewModel {
     /// lead item, but it need not be active: an all-finished or pinned-only library
     /// is still a real shelf the back button must return to.
     func returnToReads() {
+        refreshRecents()
         pendingResume = (try? store?.recentReads(limit: 1))?.first ?? nil
+        isLibraryPresented = pendingResume != nil || !documentSummaries.isEmpty
         canReturnToReads = false
     }
 
@@ -1339,8 +1455,11 @@ final class ReaderViewModel {
     /// them at the top via the existing `resume(_:)` path. A no-op when the library
     /// is empty. Creates no records.
     func openRecents() {
-        guard let store, let recent = (try? store.recentReads(limit: 1))?.first else { return }
+        refreshRecents()
+        let recent = (try? store?.recentReads(limit: 1))?.first
+        guard recent != nil || !documentSummaries.isEmpty else { return }
         pendingResume = recent
+        isLibraryPresented = true
         canReturnToReads = false
         state = .idle
     }
@@ -1383,7 +1502,488 @@ final class ReaderViewModel {
             // anchor. Lead with the next newest item regardless of status; only
             // leave the shelf when the library is genuinely empty.
             pendingResume = recents.first
-            if pendingResume == nil { state = .idle }
+            isLibraryPresented = pendingResume != nil || !documentSummaries.isEmpty
+            if !isLibraryPresented { state = .idle }
+        }
+    }
+
+    // MARK: Imported-document library
+
+    var pinnedDocuments: [ImportedDocumentSummary] {
+        documentSummaries.filter(\.document.isPinned)
+    }
+
+    func documentAudioMetadata(for summary: ImportedDocumentSummary) -> DocumentAudioMetadata? {
+        documentAudio.metadata(for: summary.document)
+    }
+
+    func generateDocumentAudio(_ summary: ImportedDocumentSummary) {
+        documentAudio.generate(documentID: summary.document.id)
+    }
+
+    func cancelDocumentAudioGeneration(_ summary: ImportedDocumentSummary) {
+        documentAudio.cancel(documentID: summary.document.id)
+    }
+
+    func listenToDocumentAudio(_ summary: ImportedDocumentSummary) {
+        if documentAudioPlayer.documentID == summary.document.id,
+           documentAudioPlayer.isLoaded {
+            documentAudioPlayer.isPresented = true
+            return
+        }
+        if isReadingAloud { stopReadAloud() }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let track = try await self.documentAudio.offlineTrack(
+                    documentID: summary.document.id)
+                try self.documentAudioPlayer.load(
+                    documentID: summary.document.id,
+                    title: summary.document.title,
+                    track: track)
+            } catch let error as DocumentAudioAssetError {
+                self.documentAudioPlayer.fail(
+                    title: summary.document.title,
+                    message: error.userMessage)
+            } catch {
+                self.documentAudioPlayer.fail(
+                    title: summary.document.title,
+                    message: "The saved audio could not be opened.")
+            }
+        }
+    }
+
+    func removeDocumentAudio(_ summary: ImportedDocumentSummary) {
+        if documentAudioPlayer.documentID == summary.document.id {
+            documentAudioPlayer.stop()
+        }
+        documentAudio.removeAudio(documentID: summary.document.id)
+    }
+
+    func readItem(for section: DocumentSection) -> ReadItem? {
+        guard let readID = section.readItemId else { return nil }
+        return documentReadItems[section.documentId]?.first(where: { $0.id == readID })
+            ?? ((try? store?.readItem(id: readID)) ?? nil)
+    }
+
+    /// The importer calls this only after its document + sections + child reads
+    /// have committed atomically. A read already on screen wins; otherwise the
+    /// new document opens at its active (normally first incomplete) section.
+    func pdfImportFinished(documentID: String) {
+        let shouldPreserveCurrentRead = hasText
+        refreshRecents()
+        guard !shouldPreserveCurrentRead,
+              let summary = documentSummaries.first(where: { $0.document.id == documentID })
+        else { return }
+        resumeDocument(summary)
+    }
+
+    func resumeDocument(_ summary: ImportedDocumentSummary) {
+        let section = (try? store?.activeSection(documentId: summary.document.id)) ?? nil
+        guard let section else { return }
+        resumeSection(section)
+    }
+
+    func resumeSection(_ section: DocumentSection) {
+        guard let item = readItem(for: section) else { return }
+        try? store?.setActiveSection(
+            documentId: section.documentId,
+            sectionId: section.id,
+            updatedAt: Date())
+        resume(item)
+    }
+
+    var canContinueToNextDocumentSection: Bool { nextDocumentSection != nil }
+
+    func continueToNextDocumentSection() {
+        guard let nextDocumentSection else { return }
+        resumeSection(nextDocumentSection)
+    }
+
+    func renameDocument(_ summary: ImportedDocumentSummary, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newTitle = trimmed.isEmpty ? summary.document.title : trimmed
+        do {
+            guard let store else {
+                throw PDFImportError.fileAccess("The PDF library is unavailable.")
+            }
+            try store.updateDocumentTitle(
+                id: summary.document.id,
+                title: newTitle,
+                updatedAt: Date())
+            documentLibraryMessage = "Renamed PDF"
+            refreshRecents()
+            refreshCurrentDocumentSnapshot()
+        } catch {
+            documentLibraryMessage = "The PDF name couldn’t be saved. Check available storage and try again."
+        }
+    }
+
+    func toggleDocumentPinned(_ summary: ImportedDocumentSummary) {
+        do {
+            guard let store else {
+                throw PDFImportError.fileAccess("The PDF library is unavailable.")
+            }
+            let willPin = !summary.document.isPinned
+            try store.setDocumentPinned(id: summary.document.id, isPinned: willPin)
+            documentLibraryMessage = willPin ? "Pinned PDF" : "Unpinned PDF"
+            refreshRecents()
+            refreshCurrentDocumentSnapshot()
+        } catch {
+            documentLibraryMessage = "The pin change couldn’t be saved. Check available storage and try again."
+        }
+    }
+
+    /// Remove only the retained `source.pdf` inside Skim's exact UUID document
+    /// directory. Parsed text, sections, flags, and reading progress remain.
+    func deleteDocumentSource(_ summary: ImportedDocumentSummary) {
+        guard let url = validatedSourceURL(for: summary.document) else {
+            documentLibraryMessage = "The retained PDF could not be safely located."
+            return
+        }
+        guard let store else {
+            documentLibraryMessage = "The PDF library is unavailable; nothing was removed."
+            return
+        }
+        let quarantine = url.deletingLastPathComponent().appendingPathComponent(
+            ".source-quarantine-\(UUID().uuidString)")
+        var movedToQuarantine = false
+        do {
+            if FileManager.default.fileExists(atPath: url.path) {
+                // Same-directory rename is atomic and keeps the source available
+                // for rollback until SQLite confirms the logical deletion.
+                try FileManager.default.moveItem(at: url, to: quarantine)
+                movedToQuarantine = true
+            }
+            do {
+                try store.markDocumentSourceDeleted(
+                    id: summary.document.id,
+                    updatedAt: Date())
+            } catch {
+                if movedToQuarantine {
+                    try FileManager.default.moveItem(at: quarantine, to: url)
+                }
+                throw error
+            }
+            if movedToQuarantine { removeQuarantineEventually(quarantine) }
+            documentLibraryMessage = "PDF source removed; parsed text is still available."
+            refreshRecents()
+            refreshCurrentDocumentSnapshot()
+            refreshPDFSourceContext()
+        } catch {
+            documentLibraryMessage = FileManager.default.fileExists(atPath: quarantine.path)
+                ? "The update failed; the PDF is preserved in Skim’s safety quarantine."
+                : "Couldn’t remove the retained PDF; the original was restored."
+        }
+    }
+
+    /// Forget a whole imported document. Cascading SQLite constraints remove its
+    /// sections, child reads, source mappings, and flags. Filesystem deletion is
+    /// still constrained to the app-owned UUID directory.
+    func deleteDocument(_ summary: ImportedDocumentSummary) {
+        guard let store else {
+            documentLibraryMessage = "The PDF library is unavailable; nothing was removed."
+            return
+        }
+        var quarantinedDirectory: URL?
+        var originalDirectory: URL?
+        do {
+            documentAudio.cancel(documentID: summary.document.id)
+            if documentAudioPlayer.documentID == summary.document.id {
+                documentAudioPlayer.stop()
+            }
+            if let directory = validatedDocumentDirectory(id: summary.document.id),
+               FileManager.default.fileExists(atPath: directory.path) {
+                let quarantine = directory.deletingLastPathComponent().appendingPathComponent(
+                    ".quarantine-\(summary.document.id)-\(UUID().uuidString)",
+                    isDirectory: true)
+                try FileManager.default.moveItem(at: directory, to: quarantine)
+                originalDirectory = directory
+                quarantinedDirectory = quarantine
+            }
+            do {
+                try store.deleteDocument(id: summary.document.id)
+            } catch {
+                if let quarantinedDirectory, let originalDirectory {
+                    try FileManager.default.moveItem(
+                        at: quarantinedDirectory,
+                        to: originalDirectory)
+                }
+                throw error
+            }
+            if let quarantinedDirectory { removeQuarantineEventually(quarantinedDirectory) }
+            documentLibraryMessage = "PDF removed"
+            if currentDocument?.id == summary.document.id {
+                clearPDFReadingContext()
+            }
+            refreshRecents()
+            isLibraryPresented = pendingResume != nil || !documentSummaries.isEmpty
+        } catch {
+            documentLibraryMessage = quarantinedDirectory.map {
+                FileManager.default.fileExists(atPath: $0.path)
+            } == true
+                ? "The update failed; this PDF is preserved in Skim’s safety quarantine."
+                : "Couldn’t remove this PDF; its files were restored."
+        }
+    }
+
+    func clearDocumentLibraryMessage() {
+        documentLibraryMessage = nil
+    }
+
+    /// Store an unresolved provenance flag without changing the source PDF.
+    func flagCurrentPDFSource() {
+        guard let context = pdfSourceContext else { return }
+        flagPDFSource(context)
+    }
+
+    /// Store a flag for the passage that opened Source Lens. The captured
+    /// context matters when the user browses to another PDF page: the action
+    /// remains pinned to the highlighted reading passage, never the viewport.
+    @discardableResult
+    func flagPDFSource(_ context: ReaderPDFSourceContext) -> PDFSourceFlagResult {
+        guard let store else {
+            documentLibraryMessage = "Couldn’t flag this source passage."
+            return .failed
+        }
+        let existing: [DocumentFlag]
+        do {
+            existing = try store.flags(documentId: context.documentID, status: .unresolved)
+        } catch {
+            documentLibraryMessage = "Couldn’t check this source passage’s flags."
+            return .failed
+        }
+        if existing.contains(where: { $0.blockId == context.blockID }) {
+            documentLibraryMessage = "This source passage is already flagged."
+            return .alreadyFlagged
+        }
+        let now = Date()
+        let flag = DocumentFlag(
+            documentId: context.documentID,
+            blockId: context.blockID,
+            kind: context.confidence < 0.72 ? .lowConfidenceOCR : .other,
+            note: "Flagged from Source Lens while reading.",
+            sourceRegion: context.sourceRegion,
+            createdAt: now,
+            updatedAt: now)
+        do {
+            try store.upsertFlag(flag)
+            documentLibraryMessage = "Source issue flagged for Proof."
+            return .inserted
+        } catch {
+            documentLibraryMessage = "Couldn’t flag this source passage."
+            return .failed
+        }
+    }
+
+    /// Move the reader to the beginning of the currently matched source block.
+    /// Mapping uses the final assembled UTF-16 range, never a guessed token count.
+    func readFromCurrentSourceBlock() {
+        guard let context = pdfSourceContext else { return }
+        readFromPDFSource(context)
+    }
+
+    /// Reposition from the passage that opened Source Lens, even if its PDF
+    /// viewport has since moved elsewhere. A stale lens from another section is
+    /// ignored instead of applying that block's offset to the wrong reading.
+    func readFromPDFSource(_ context: ReaderPDFSourceContext) {
+        guard currentDocument?.id == context.documentID,
+              currentDocumentSection?.id == context.sectionID,
+              let store,
+              let block = try? store.block(id: context.blockID),
+              let range = block.canonicalRange,
+              !anchors.isEmpty else { return }
+        currentIndex = PositionReconciler.tokenIndex(
+            nearestTo: range.location,
+            anchors: anchors)
+        alignToPhraseStart()
+        if state == .ready { state = .paused }
+        pausedRepositioned = true
+        bumpRecenter()
+        saveProgress()
+        refreshPDFSourceContext()
+    }
+
+    // MARK: Reader ↔ PDF source mapping
+
+    private func adoptPDFReadingContext(for item: ReadItem) {
+        clearPDFReadingContext()
+        guard let documentID = item.documentId,
+              let sectionID = item.sectionId,
+              let store,
+              let document = try? store.document(id: documentID),
+              let section = try? store.section(id: sectionID) else { return }
+        currentDocument = document
+        currentDocumentSection = section
+        try? store.setActiveSection(
+            documentId: documentID,
+            sectionId: sectionID,
+            updatedAt: Date())
+        refreshDocumentContinuation()
+    }
+
+    private func clearPDFReadingContext() {
+        pdfSourceContext = nil
+        currentDocument = nil
+        currentDocumentSection = nil
+        nextDocumentSection = nil
+    }
+
+    private func refreshCurrentDocumentSnapshot() {
+        guard let id = currentDocument?.id else { return }
+        currentDocument = (try? store?.document(id: id)) ?? nil
+    }
+
+    private func refreshDocumentContinuation() {
+        guard let document = currentDocument,
+              let current = currentDocumentSection else {
+            nextDocumentSection = nil
+            return
+        }
+        let sections = (try? store?.sections(documentId: document.id)) ?? []
+        let reads = (try? store?.readItems(documentId: document.id)) ?? []
+        let readsBySection = Dictionary(uniqueKeysWithValues: reads.compactMap { read in
+            read.sectionId.map { ($0, read) }
+        })
+        nextDocumentSection = sections
+            .filter { $0.ordinal > current.ordinal }
+            .first { readsBySection[$0.id]?.status != .completed }
+    }
+
+    private func refreshPDFSourceContext() {
+        guard !isReadingAloud,
+              let store,
+              let document = currentDocument,
+              let section = currentDocumentSection,
+              document.sourceAvailability == .retained,
+              let sourceURL = validatedSourceURL(for: document),
+              anchors.indices.contains(currentIndex)
+        else {
+            pdfSourceContext = nil
+            return
+        }
+
+        let charOffset = anchors[currentIndex]
+        guard let block = try? store.sourceBlock(sectionId: section.id, charOffset: charOffset),
+              let canonicalRange = block.canonicalRange,
+              !block.sourceRegions.isEmpty else {
+            pdfSourceContext = nil
+            return
+        }
+
+        let blockOffset = max(0, charOffset - canonicalRange.location)
+        let wordMatch = block.sourceRegions.lazy.compactMap { region -> (SourceRegion, SourceWordAlignment)? in
+            guard region.granularity == .word else { return nil }
+            return region.wordAlignments.first(where: { alignment in
+                alignment.readingRange.location <= blockOffset
+                    && alignment.readingRange.upperBound > blockOffset
+                    && alignment.confidence >= 0.55
+                    && alignment.rect.isValid
+            }).map { (region, $0) }
+        }.first
+
+        let selectedRegion: SourceRegion
+        let focusRect: NormalizedRect
+        let highlights: [NormalizedRect]
+        let granularity: SourceAlignmentGranularity
+        let confidence: Double
+        if let (region, alignment) = wordMatch {
+            var exactRegion = region
+            exactRegion.rects = [alignment.rect]
+            exactRegion.granularity = .word
+            exactRegion.confidence = alignment.confidence
+            exactRegion.wordAlignments = [alignment]
+            selectedRegion = exactRegion
+            focusRect = alignment.rect
+            highlights = [alignment.rect]
+            granularity = .word
+            confidence = alignment.confidence
+        } else if let region = block.sourceRegions
+            .filter({ region in
+                guard !region.rects.isEmpty else { return false }
+                if let range = region.readingRange {
+                    return range.location <= blockOffset && range.upperBound > blockOffset
+                }
+                // A single legacy/source region is unambiguous at block level.
+                // Multiple regions without spans could point to different pages,
+                // so Source Lens declines to guess below.
+                return block.sourceRegions.count == 1
+            })
+            .max(by: { $0.confidence < $1.confidence }),
+                  let union = Self.union(region.rects) {
+            selectedRegion = region
+            focusRect = union
+            highlights = region.rects.filter(\.isValid)
+            granularity = region.granularity == .unmapped ? .unmapped : .block
+            confidence = region.confidence
+        } else {
+            pdfSourceContext = nil
+            return
+        }
+
+        pdfSourceContext = ReaderPDFSourceContext(
+            documentID: document.id,
+            sectionID: section.id,
+            blockID: block.id,
+            sourceURL: sourceURL,
+            pageIndex: selectedRegion.pageIndex,
+            region: Self.pdfRect(focusRect),
+            highlights: highlights.map(Self.pdfRect),
+            granularity: granularity,
+            confidence: confidence,
+            sourceRegion: selectedRegion)
+    }
+
+    private static func pdfRect(_ rect: NormalizedRect) -> PDFNormalizedRect {
+        PDFNormalizedRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+            .clampedToPage
+    }
+
+    private static func union(_ rects: [NormalizedRect]) -> NormalizedRect? {
+        let valid = rects.filter(\.isValid)
+        guard let first = valid.first else { return nil }
+        var minX = first.x
+        var minY = first.y
+        var maxX = first.x + first.width
+        var maxY = first.y + first.height
+        for rect in valid.dropFirst() {
+            minX = min(minX, rect.x)
+            minY = min(minY, rect.y)
+            maxX = max(maxX, rect.x + rect.width)
+            maxY = max(maxY, rect.y + rect.height)
+        }
+        return NormalizedRect(
+            x: minX,
+            y: minY,
+            width: maxX - minX,
+            height: maxY - minY)
+    }
+
+    private func validatedDocumentDirectory(id: String) -> URL? {
+        guard UUID(uuidString: id) != nil,
+              let root = try? AppStore.documentsDirectory().standardizedFileURL else { return nil }
+        let directory = root.appendingPathComponent(id, isDirectory: true).standardizedFileURL
+        guard directory.deletingLastPathComponent() == root else { return nil }
+        return directory
+    }
+
+    private func validatedSourceURL(for document: ImportedDocument) -> URL? {
+        guard document.sourceAvailability == .retained,
+              let directory = validatedDocumentDirectory(id: document.id) else { return nil }
+        let expected = directory.appendingPathComponent("source.pdf").standardizedFileURL
+        guard let values = try? expected.resourceValues(
+            forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true,
+              values.isSymbolicLink != true else { return nil }
+        return expected
+    }
+
+    private func removeQuarantineEventually(_ url: URL) {
+        // The logical delete has already committed. Reaping may involve a large
+        // PDF or directory, so keep it off the reader's main-actor interaction;
+        // startup reconciliation will finish the job after a crash.
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 
@@ -1772,6 +2372,7 @@ final class ReaderViewModel {
               let key = comprehension?.configuredAPIKey(),
               !key.isEmpty, hasText, state == .ready || state == .paused else { return }
 
+        documentAudioPlayer.stop()
         cancelPlayback()
         gentleStartEligible = false
         reactivateIfCompleted()
@@ -2220,6 +2821,8 @@ final class ReaderViewModel {
         if let store, let id = currentReadId, !tokens.isEmpty {
             try? store.markCompleted(id: id, tokenIndex: tokens.count - 1, completedAt: Date())
         }
+        refreshDocumentContinuation()
+        refreshRecents()
     }
 
     /// The review screen's completion thread finished drawing. The finish moment

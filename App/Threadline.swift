@@ -70,6 +70,9 @@ struct Threadline: View {
                 allowsReadingGestures: !viewModel.isReadingAloud,
                 showsScrollIndicator: showsScrollIndicator,
                 centersText: centersText,
+                prosePointSize: viewModel.proseSize.pointSize,
+                lineSpacing: viewModel.proseSpacing.lineSpacing,
+                paragraphSpacing: viewModel.proseSpacing.paragraphSpacing,
                 containerWidth: geo.size.width,
                 onHoldRead: onHoldRead,
                 onRelease: onRelease,
@@ -123,6 +126,9 @@ private struct ThreadlineTextView: UIViewRepresentable {
     let allowsReadingGestures: Bool
     let showsScrollIndicator: Bool
     let centersText: Bool
+    let prosePointSize: CGFloat
+    let lineSpacing: CGFloat
+    let paragraphSpacing: CGFloat
     let containerWidth: CGFloat
     let onHoldRead: () -> Void
     let onRelease: () -> Void
@@ -138,14 +144,14 @@ private struct ThreadlineTextView: UIViewRepresentable {
     private static let comfortHigh: CGFloat = 0.60        // …or above this
 
     // Calm, rounded body type matching the reading surface. Scaled for Dynamic Type.
-    private static func font(bold: Bool) -> UIFont {
+    private func font(bold: Bool) -> UIFont {
         // Keep identical font metrics for every emphasis tier. Swapping the
         // active word to semibold changes glyph advances and can re-wrap the
         // paragraph as narration moves. A negative stroke below supplies the
         // visual weight without changing layout.
-        let base = UIFont.systemFont(ofSize: 18, weight: .regular)
+        let base = UIFont.systemFont(ofSize: prosePointSize, weight: .regular)
         let rounded = base.fontDescriptor.withDesign(.rounded).map {
-            UIFont(descriptor: $0, size: 18)
+            UIFont(descriptor: $0, size: prosePointSize)
         } ?? base
         return UIFontMetrics(forTextStyle: .body).scaledFont(for: rounded)
     }
@@ -364,7 +370,7 @@ private struct ThreadlineTextView: UIViewRepresentable {
         // Rebuild prose/ranges when the token set changes. When math is present,
         // also redraw only as its sentence/active span changes: text attributes
         // recolor live, while a typeset attachment's ink is baked into its image.
-        let signature = "\(tokens.first?.id.uuidString ?? "")#\(tokens.count)"
+        let signature = "\(tokens.first?.id.uuidString ?? "")#\(tokens.count)#\(prosePointSize)#\(lineSpacing)"
         let activeSentence = tokens.indices.contains(activeIndex)
             ? tokens[activeIndex].sentenceIndex : -1
         let activeSpan = latexSpans.firstIndex { $0.tokenRange.contains(activeIndex) } ?? -1
@@ -409,12 +415,12 @@ private struct ThreadlineTextView: UIViewRepresentable {
             }
             if let previous = coord.previousSentence, previous.location != NSNotFound {
                 storage.addAttribute(.foregroundColor, value: Self.surroundColor, range: previous)
-                storage.addAttribute(.font, value: Self.font(bold: false), range: previous)
+                storage.addAttribute(.font, value: font(bold: false), range: previous)
             }
             storage.addAttribute(.foregroundColor, value: Self.sentenceColor, range: sentence)
-            storage.addAttribute(.font, value: Self.font(bold: false), range: sentence)
+            storage.addAttribute(.font, value: font(bold: false), range: sentence)
             storage.addAttribute(.foregroundColor, value: Self.activeColor, range: active)
-            storage.addAttribute(.font, value: Self.font(bold: true), range: active)
+            storage.addAttribute(.font, value: font(bold: true), range: active)
             storage.addAttribute(.strokeWidth, value: -1.25, range: active)
             storage.endEditing()
             coord.previousSentence = sentence
@@ -487,10 +493,10 @@ private struct ThreadlineTextView: UIViewRepresentable {
         maxAttachmentWidth: CGFloat
     ) -> (text: NSAttributedString, map: ReadingContext.ProseMap) {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 7
-        paragraph.paragraphSpacing = 12
+        paragraph.lineSpacing = lineSpacing
+        paragraph.paragraphSpacing = paragraphSpacing
         paragraph.alignment = centersText ? .center : .natural
-        let baseFont = Self.font(bold: false)
+        let baseFont = font(bold: false)
         let baseAttributes: [NSAttributedString.Key: Any] = [
             .font: baseFont,
             .foregroundColor: Self.surroundColor,

@@ -6,12 +6,14 @@ import UIKit
 struct ContentView: View {
     let viewModel: ReaderViewModel
     let ideas: IdeasViewModel
+    let pdfImporter: PDFImportCoordinator
 
     private enum Route: Equatable { case link, resume, paste, review, reading }
 
     private var route: Route {
         if viewModel.pendingLink != nil { return .link }
-        if viewModel.pendingResume != nil && viewModel.state == .idle { return .resume }
+        if (viewModel.pendingResume != nil || viewModel.isLibraryPresented),
+           viewModel.state == .idle { return .resume }
         if viewModel.state == .idle { return .paste }
         if viewModel.state == .completed { return .review }
         return .reading
@@ -21,13 +23,18 @@ struct ContentView: View {
         ZStack {
             switch route {
             case .link:
-                LinkFallbackView(viewModel: viewModel).transition(screenTransition)
+                LinkFallbackView(viewModel: viewModel, pdfImporter: pdfImporter).transition(screenTransition)
             case .resume:
-                if let resume = viewModel.pendingResume {
-                    ResumeView(viewModel: viewModel, candidate: resume).transition(screenTransition)
-                }
+                ResumeView(
+                    viewModel: viewModel,
+                    candidate: viewModel.pendingResume,
+                    onReviewPDF: { documentID in
+                        viewModel.overlayPresented()
+                        pdfImporter.openProof(documentID: documentID)
+                    })
+                    .transition(screenTransition)
             case .paste:
-                PasteView(viewModel: viewModel).transition(screenTransition)
+                PasteView(viewModel: viewModel, pdfImporter: pdfImporter).transition(screenTransition)
             case .review:
                 ReviewView(viewModel: viewModel).transition(screenTransition)
             case .reading:
@@ -49,6 +56,28 @@ struct ContentView: View {
                                     set: { viewModel.showingSettings = $0 }),
                onDismiss: { viewModel.overlayDismissed() }) {
             SettingsView(viewModel: viewModel)
+        }
+        .sheet(isPresented: Binding(
+            get: { viewModel.documentAudioPlayer.isPresented },
+            set: { viewModel.documentAudioPlayer.isPresented = $0 }
+        )) {
+            DocumentAudioPlayerView(player: viewModel.documentAudioPlayer)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { pdfImporter.isPresented },
+            set: { if !$0 { pdfImporter.requestClose() } }
+        ), onDismiss: {
+            viewModel.overlayDismissed()
+        }) {
+            PDFImportFlowView(
+                coordinator: pdfImporter,
+                defaultWPM: viewModel.defaultWpm)
+                .interactiveDismissDisabled()
+        }
+        .onChange(of: pdfImporter.finishedDocumentID) { _, documentID in
+            guard let documentID else { return }
+            viewModel.pdfImportFinished(documentID: documentID)
+            pdfImporter.acknowledgeFinishedDocument()
         }
     }
 

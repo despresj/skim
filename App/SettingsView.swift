@@ -45,6 +45,7 @@ struct SettingsView: View {
                         speedRow
                         cruiseRow
                         phraseRow
+                        readingAppearance
                         themeRow
                         aiRow
                     }
@@ -190,6 +191,99 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: Reading appearance
+
+    /// Three calm calibrations instead of arbitrary sliders. Each choice has been
+    /// tuned as a complete state, and the preview makes the effect legible before
+    /// the sheet closes. New installs begin on the recommended middle choices.
+    private var readingAppearance: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Reading appearance")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.readingForeground)
+                    Spacer()
+                    if hasCustomReadingAppearance {
+                        Button("Use recommended") {
+                            viewModel.focusSize = .balanced
+                            viewModel.proseSize = .comfortable
+                            viewModel.proseSpacing = .open
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readingAccent)
+                    }
+                }
+                Text("A few trustworthy calibrations for the focal word and the prose around it.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.readingMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            readingAppearancePreview
+
+            PreferencePicker(
+                title: "Focus word",
+                subtitle: "The word your eye rests on while Skim carries the pace.",
+                options: FocusSizePreference.allCases,
+                selected: viewModel.focusSize,
+                label: { $0.label },
+                onSelect: { viewModel.focusSize = $0 })
+
+            PreferencePicker(
+                title: "Text size",
+                subtitle: "Paused context and full-text read-aloud prose.",
+                options: ProseSizePreference.allCases,
+                selected: viewModel.proseSize,
+                label: { $0.label },
+                onSelect: { viewModel.proseSize = $0 })
+
+            PreferencePicker(
+                title: "Line spacing",
+                subtitle: "More air makes it easier to return to the right line.",
+                options: ProseSpacingPreference.allCases,
+                selected: viewModel.proseSpacing,
+                label: { $0.label },
+                onSelect: { viewModel.proseSpacing = $0 })
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var hasCustomReadingAppearance: Bool {
+        viewModel.focusSize != .balanced ||
+        viewModel.proseSize != .comfortable ||
+        viewModel.proseSpacing != .open
+    }
+
+    private var readingAppearancePreview: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("attention")
+                .font(.system(
+                    size: 34 * viewModel.focusSize.scale,
+                    weight: .semibold,
+                    design: .rounded))
+                .foregroundStyle(Color.readingForeground)
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            Text("The surrounding sentence stays easy to find when you pause, breathe, and return to the thread.")
+                .font(.system(
+                    size: viewModel.proseSize.pointSize,
+                    weight: .regular,
+                    design: .rounded))
+                .lineSpacing(viewModel.proseSpacing.lineSpacing)
+                .foregroundStyle(Color.readingMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity)
+        .background(Color.readingSurface.opacity(0.72),
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .stroke(Color.readingBorder, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Reading appearance preview")
+    }
+
     // MARK: Theme
 
     /// Five tappable swatches — each a disc of its theme's background with the
@@ -258,6 +352,59 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A full-width, touch-friendly three-way calibration. Equal segments keep the
+/// choices scannable at high zoom and avoid the false precision of a slider.
+private struct PreferencePicker<Option: Hashable & Identifiable>: View {
+    let title: String
+    let subtitle: String
+    let options: [Option]
+    let selected: Option
+    let label: (Option) -> String
+    let onSelect: (Option) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.readingForeground)
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.readingMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 3) {
+                ForEach(options) { option in
+                    let isSelected = option == selected
+                    Button {
+                        onSelect(option)
+                    } label: {
+                        Text(label(option))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(isSelected
+                                ? Color.readingOnAccent : Color.readingMuted)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.readingAccent)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                }
+            }
+            .padding(3)
+            .background(Color.readingSurface,
+                        in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(Color.readingBorder, lineWidth: 1))
+        }
     }
 }
 
