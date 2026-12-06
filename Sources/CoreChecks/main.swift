@@ -1089,23 +1089,25 @@ do {
 
 print("ReaderGestures — global tap semantics (symmetric, side-independent)")
 do {  // plain scope — these checks don't throw
-    // Double tap toggles cruise from any resting/cruising state; single tap is the
-    // brake and ONLY does something while cruising. These hold for any surface point,
-    // either hand — the model takes no side/zone argument, so symmetry is structural.
+    // Single and double taps both toggle Cruise: at rest a tap starts it, while
+    // cruising a tap brakes. These hold for any surface point, either hand — the
+    // model takes no side/zone argument, so symmetry is structural.
     expectEqual(ReaderGestures.tapIntent(.double, state: .ready), .toggleCruise, "double tap at ready -> enter cruise")
     expectEqual(ReaderGestures.tapIntent(.double, state: .paused), .toggleCruise, "double tap at paused -> resume cruise")
     expectEqual(ReaderGestures.tapIntent(.double, state: .cruisePlaying), .toggleCruise, "double tap while cruising -> exit cruise")
     expectEqual(ReaderGestures.tapIntent(.single, state: .cruisePlaying), .pauseCruise, "single tap while cruising -> brake")
-    expectEqual(ReaderGestures.tapIntent(.single, state: .ready), .none, "single tap at rest -> no-op (no accidental start)")
-    expectEqual(ReaderGestures.tapIntent(.single, state: .paused), .none, "single tap while paused -> no-op")
+    expectEqual(ReaderGestures.tapIntent(.single, state: .ready), .toggleCruise, "single tap at rest -> start cruise")
+    expectEqual(ReaderGestures.tapIntent(.single, state: .paused), .toggleCruise, "single tap while paused -> resume cruise")
+    expectEqual(ReaderGestures.tapIntent(.single, state: .precisionHeld), .none, "single tap mid-hold -> no-op")
+    expectEqual(ReaderGestures.tapIntent(.single, state: .completed), .none, "single tap on the review screen -> no-op")
     expectEqual(ReaderGestures.tapIntent(.double, state: .precisionHeld), .none, "double tap mid-hold -> no-op")
     expectEqual(ReaderGestures.tapIntent(.double, state: .completed), .none, "double tap on the review screen -> no-op")
     expectEqual(ReaderGestures.tapIntent(.single, state: .idle), .none, "single tap on the idle screen -> no-op")
 }
 
-print("ReaderGestures — global steering (slide/flick anywhere in a live session)")
+print("ReaderGestures — global steering (slide/scrub anywhere in a live session)")
 do {  // plain scope — these checks don't throw
-    // Steering is as global as hold/tap: a slide/flick fires from a press that began
+    // Steering is as global as hold/tap: a slide/scrub fires from a press that began
     // anywhere on the open surface, in any live session. The model takes no zone, so
     // left/center/right/edge are structurally identical — the whole screen is the
     // joystick.
@@ -1113,12 +1115,12 @@ do {  // plain scope — these checks don't throw
     expectEqual(ReaderGestures.steerIntent(.slide, startState: .ready), .changeSpeed, "slide at rest -> speed change")
     expectEqual(ReaderGestures.steerIntent(.slide, startState: .paused), .changeSpeed, "slide while paused -> speed change")
     expectEqual(ReaderGestures.steerIntent(.slide, startState: .precisionHeld), .changeSpeed, "slide mid-hold -> speed change")
-    expectEqual(ReaderGestures.steerIntent(.flickBack, startState: .cruisePlaying), .replaySentence, "flick ← mid-cruise -> replay sentence")
-    expectEqual(ReaderGestures.steerIntent(.flickBack, startState: .paused), .replaySentence, "flick ← while paused -> replay sentence")
-    expectEqual(ReaderGestures.steerIntent(.flickForward, startState: .precisionHeld), .skipSentence, "flick → while held -> skip sentence")
-    expectEqual(ReaderGestures.steerIntent(.flickForward, startState: .ready), .skipSentence, "flick → at rest -> skip sentence")
+    expectEqual(ReaderGestures.steerIntent(.scrub, startState: .cruisePlaying), .scrubPosition, "horizontal slide mid-cruise -> scrub")
+    expectEqual(ReaderGestures.steerIntent(.scrub, startState: .paused), .scrubPosition, "horizontal slide while paused -> scrub")
+    expectEqual(ReaderGestures.steerIntent(.scrub, startState: .precisionHeld), .scrubPosition, "horizontal slide while held -> scrub")
+    expectEqual(ReaderGestures.steerIntent(.scrub, startState: .ready), .scrubPosition, "horizontal slide at rest -> scrub")
     // No steer ever brakes or toggles cruise — taps own those alone.
-    for steer in [RailSteer.slide, .flickBack, .flickForward] {
+    for steer in [RailSteer.slide, .scrub] {
         for state in [ReaderState.ready, .paused, .cruisePlaying, .precisionHeld] {
             let intent = ReaderGestures.steerIntent(steer, startState: state)
             expect(intent != .toggleCruise && intent != .pauseCruise && intent != .beginPrecisionRead,
@@ -1127,7 +1129,7 @@ do {  // plain scope — these checks don't throw
     }
     // No steering on the idle/completed surfaces.
     expectEqual(ReaderGestures.steerIntent(.slide, startState: .idle), .none, "no steering on the idle surface")
-    expectEqual(ReaderGestures.steerIntent(.flickForward, startState: .completed), .none, "no steering on the review screen")
+    expectEqual(ReaderGestures.steerIntent(.scrub, startState: .completed), .none, "no steering on the review screen")
 }
 
 print("ReadTimeEstimate")

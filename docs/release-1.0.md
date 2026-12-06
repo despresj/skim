@@ -28,11 +28,10 @@ Status key: **T** covered by an automated check (CoreChecks / XCTest / XCUITest)
 
 | Story | Status |
 | --- | --- |
-| As a reader, I press and hold anywhere to read; releasing pauses immediately. | T (XCUITest `testHoldReadsAndReleasePauses`) / D |
-| As a reader, a stray or unhurried tap at rest does nothing. | T (`TapGestureUITests`) — see B1 |
-| As a reader, a double tap starts hands-free Cruise and a single tap brakes it. | T (`testDoubleTapStartsCruiseAndSingleTapBrakes`) / D |
-| As a reader, sliding up/down changes speed across 300–1000 WPM in one stroke without leaving the text. | T (core speed grid) / D |
-| As a reader, flicking left replays the sentence and right skips it. | T (ReaderGestures model) / D |
+| As a reader, I press and hold anywhere to read; releasing pauses immediately and never starts Cruise. | T (`TapGestureUITests`) / D |
+| As a reader, a single or double tap starts hands-free Cruise, and a tap while cruising pauses it. | T (`TapGestureUITests`) / D — see G1 |
+| As a reader, while holding I slide up/down to change speed (300–1000 WPM in one stroke) and keep reading. | T (`testPressAndSlideUpReadsWhileChangingSpeed`) / D |
+| As a reader, while holding I slide sideways to move my place word by word; resting reads again, lifting pauses. | T (`testHoldAndSlideSidewaysScrubsPosition`) / D |
 | As a reader, each word is anchored at its optimal recognition point, with natural pauses at punctuation, long words, numbers, and paragraphs. | T (ORP, Pacing) |
 | As a reader of technical text, inline and display LaTeX is typeset, not spelled out. | T / D |
 | As a reader, I can opt into phrase reading without changing total time or progress semantics. | T (PhraseChunker) / D |
@@ -93,8 +92,9 @@ Safari extraction, accounts, sync, streaks, or speed gamification.
 
 | # | Bug | Evidence | Status |
 | --- | --- | --- | --- |
-| B1 | An unhurried single tap (~180 ms) at rest starts a precision read: start haptic, state flips to paused. | `TapGestureUITests.testUnhurriedSingleTapAtRestIsANoOp` failed at the old 0.12 s boundary. | **Fixed** — shared `ReaderGestures.holdToReadDelay` = 0.22 s. |
-| B2 | Same on the paused Threadline band (UIKit long-press at 0.12 s). | `testPausedBandUnhurriedTapIsANoOp` failed with the old value restored. | **Fixed** — band uses the shared boundary. |
+| B1 | An unhurried single tap (~180 ms) at rest starts a precision read: start haptic, state flips to paused. | Failing XCUITest at the old 0.12 s boundary. | **Fixed** — shared `ReaderGestures.holdToReadDelay` = 0.22 s. Since G1 such a tap starts Cruise (`testUnhurriedSingleTapAtRestStartsCruise`). |
+| B2 | Same on the paused Threadline band (UIKit long-press at 0.12 s). | Failing XCUITest with the old value restored. | **Fixed** — band uses the shared boundary. |
+| B9 | A hold on the paused Threadline band never paused on release: the hold left `.paused`, the band unmounted mid-press, and its long-press `.ended` never arrived, so words streamed with no finger down. | `testPausedBandHoldReadsAndNeverStartsCruise` failed on `main` (7186cf4); simulator log showed `.began` with no `.ended`. | **Fixed** — the band stays mounted until a hold that began in it lifts. |
 | B3 | A double tap whose second tap runs long can fail to start Cruise: the hold fires first, `toggleCruise` sees `.precisionHeld` (no-op), release pauses. | Code path confirmed; XCUITest cannot synthesize a slow double tap on iOS. | **Fixed** — surface and band both end the accidental hold before toggling. Confirm on device. |
 | B4 | With a read paused behind the PDF cover, a `skim://read` link replaces that read and starts cruising unseen. | Code review #4 (not re-run here). | **Open** — roadmap item 1. |
 | B5 | Source Lens / "read from here" resolves the first words after a stripped Markdown marker (e.g. "1. Introduction") to the previous block. | `PDFSourceLensOffsetTests` (XCTExpectFailure). | **Known issue for 1.0** — needs a stripped-to-raw offset map; see the test's header. |
@@ -115,6 +115,13 @@ Safari extraction, accounts, sync, streaks, or speed gamification.
 
 ### Decisions
 
+- **G1 — Gesture contract (Joe, 2026-12-05).** Tap or double tap toggles Cruise;
+  hold reads only while held; a held slide steers speed (vertical) and position
+  (horizontal, word-by-word scrub, replacing the sentence flick). A press that
+  read or steered never also resolves as a tap. Note: `skim-product-philosophy.md`
+  §1 and §3 still describe the sideways *flick* as the recovery gesture; that
+  text needs Joe's update or the scrub needs a sentence snap.
+
 - **D1 — Document audio in Release.** `offline-document-audio.md` requires a
   developer-run speech proxy, which `CLAUDE.md` rules out. Release builds now
   hide "Generate Audio" unless `SKIM_SPEECH_PROXY_URL` is configured; Debug keeps
@@ -129,8 +136,8 @@ Safari extraction, accounts, sync, streaks, or speed gamification.
 | `xcodebuild -scheme SkimMac build` | succeeded |
 | iOS Release build (`generic/platform=iOS`, unsigned) | succeeded |
 | iPhone 17 Pro simulator, iOS 26.1 — unit | 88 run, 6 skipped (local-only corpus), 0 failed |
-| iPhone 17 Pro simulator — UI | 24 run, 8 skipped (iPad-only / device-only), 0 failed |
-| iPad Air 13" simulator — UI | 24 run, 3 skipped, 0 failed |
+| iPhone 17 Pro simulator — UI | 29 run, 8 skipped (iPad-only / device-only), 0 failed (after G1/B9) |
+| iPad Air 13" simulator — UI | 29 run, 3 skipped, 0 failed (after G1/B9) |
 | Physical iPhone / iPad | **not yet** — required before submission |
 
 ## Release checklist

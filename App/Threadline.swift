@@ -218,6 +218,7 @@ private struct ThreadlineTextView: UIViewRepresentable {
         weak var textView: UITextView?
         weak var longPress: UILongPressGestureRecognizer?
         weak var doubleTap: UITapGestureRecognizer?
+        weak var singleTap: UITapGestureRecognizer?
 
         @objc func handleLongPress(_ gr: UILongPressGestureRecognizer) {
             switch gr.state {
@@ -248,6 +249,15 @@ private struct ThreadlineTextView: UIViewRepresentable {
                 didHoldRead = false
                 onRelease()
             }
+            onCruiseToggle()
+        }
+
+        /// A single tap toggles Cruise, same as on the open surface. It waits for
+        /// the double tap and the hold to fail, so a double tap or a hold-release
+        /// never also counts. A tap that lands on a coasting band is catching the
+        /// glide, not asking to read.
+        @objc func handleSingleTap(_ gr: UITapGestureRecognizer) {
+            guard !isSettling else { return }
             onCruiseToggle()
         }
 
@@ -354,6 +364,15 @@ private struct ThreadlineTextView: UIViewRepresentable {
         coord.doubleTap = doubleTap
         textView.addGestureRecognizer(doubleTap)
 
+        // Single tap → Cruise too; never when the press was a hold or a double tap.
+        let singleTap = UITapGestureRecognizer(target: coord, action: #selector(Coordinator.handleSingleTap(_:)))
+        singleTap.numberOfTapsRequired = 1
+        singleTap.require(toFail: doubleTap)
+        singleTap.require(toFail: longPress)
+        singleTap.delegate = coord
+        coord.singleTap = singleTap
+        textView.addGestureRecognizer(singleTap)
+
         return textView
     }
 
@@ -371,6 +390,7 @@ private struct ThreadlineTextView: UIViewRepresentable {
         textView.showsVerticalScrollIndicator = showsScrollIndicator
         coord.longPress?.isEnabled = allowsReadingGestures
         coord.doubleTap?.isEnabled = allowsReadingGestures
+        coord.singleTap?.isEnabled = allowsReadingGestures
         let activeLatex = latexSpans.first { $0.tokenRange.contains(activeIndex) }
         textView.accessibilityValue = activeLatex?.latex
             ?? (tokens.indices.contains(activeIndex) ? tokens[activeIndex].text : nil)

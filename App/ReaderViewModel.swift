@@ -262,6 +262,15 @@ final class ReaderViewModel {
     /// not live in `ReadingView` @State — adding one more @State there measurably
     /// kept the app from idling during narration (ReadAloudUITests timing).
     @ObservationIgnored var surfacePressBeganAt: Date?
+    /// Set once the current surface press starts a hold-read or commits a steer
+    /// (slide/scrub). Such a press is never also a tap: SwiftUI's single-tap
+    /// gesture still fires when a long, still press lifts, and without this guard
+    /// releasing a hold would immediately start Cruise. Reset on touch-down.
+    @ObservationIgnored var surfacePressBecameHold = false
+    /// Horizontal surface scrub bookkeeping for the current press: the word index
+    /// and the finger's x translation at the moment the scrub (re)anchored, so the
+    /// offset is relative and the word never jumps when the scrub commits.
+    @ObservationIgnored var surfaceScrubAnchor: (index: Int, dx: Double)?
     @ObservationIgnored private var readAloudTask: Task<Void, Never>?
     @ObservationIgnored private var readAloudPrefetchTask: Task<PreparedReadAloudChunk, Error>?
     @ObservationIgnored private var readAloudSeekTask: Task<Void, Never>?
@@ -1073,7 +1082,18 @@ final class ReaderViewModel {
     /// token; resume reading only if it was On before the scrub, otherwise stay at
     /// rest. The end of the text counts as completed so a scrub-to-the-end finishes
     /// cleanly into the review screen rather than playing one trailing word.
-    func endScrub() {
+    /// Preview the word at `index` during a scrub — `scrub(toProgress:)` addressed
+    /// by word instead of fraction, for the surface's word-rate horizontal scrub.
+    func scrub(toIndex index: Int) {
+        guard tokens.count > 1 else { return }
+        let clamped = min(max(0, index), tokens.count - 1)
+        scrub(toProgress: Double(clamped) / Double(tokens.count - 1))
+    }
+
+    /// `resume: false` lands paused even if playback was running when the scrub
+    /// began — a surface scrub that started from a hold ends with the finger lifted,
+    /// and lifting always pauses. The progress scrubber keeps the default.
+    func endScrub(resume: Bool = true) {
         guard isScrubbing else { return }
         isScrubbing = false
         scrubQuarter = -1
@@ -1097,7 +1117,7 @@ final class ReaderViewModel {
         alignToPhraseStart()
         // The cursor moved — persist the new spot whether or not we resume.
         saveProgress()
-        guard scrubWasPlaying else { return }
+        guard resume, scrubWasPlaying else { return }
         if currentIndex >= tokens.count - 1 {
             finish()
         } else {

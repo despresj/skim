@@ -6,17 +6,17 @@ import Foundation
 ///
 /// The mental model is one large reading surface, no hidden left/right zones:
 ///
-///   • Hold anywhere — press and hold on the open surface starts a precision
-///     read; releasing pauses it. Global: the same from the far left, the
+///   • Hold anywhere — press and hold on the open surface reads only while the
+///     finger is down; releasing pauses. Global: the same from the far left, the
 ///     center, the right, the active word, or the context strip.
-///   • Tap anywhere — a single tap brakes *only while cruising* (else no-op); a
-///     double tap toggles Cruise on/off. Also global, no carve-out by side.
-///   • Steer anywhere — a vertical slide changes speed, a horizontal flick
-///     moves by *sentences*: back replays the sentence you're in (the spec's
-///     primary recovery action), forward skips to the next one. Steering is as
-///     global as hold/tap: the whole surface is the joystick, so the thumb
+///   • Tap anywhere — a single or double tap toggles Cruise: at rest it starts
+///     hands-free reading, while cruising it pauses. A press that became a hold
+///     or a steer is never also a tap. Also global, no carve-out by side.
+///   • Steer anywhere — while held, a vertical slide changes speed and a
+///     horizontal slide scrubs the reading position word by word. Steering is
+///     as global as hold/tap: the whole surface is the joystick, so the thumb
 ///     never has to find an invisible rail. The deadzone + axis-dominance
-///     rules in the view are what keep a steady hold from drifting speed.
+///     rules in the view are what keep a steady hold from drifting.
 ///
 /// Explicit controls (settings/export/ideas, back chevron, scrubber, new-text
 /// chip) sit *above* this surface layer and consume their own taps, so they
@@ -38,9 +38,8 @@ public enum SurfaceTap: Equatable, Sendable {
 /// the rail's heritage (the gauge still lives on the reading-hand edge) but a
 /// steer now fires from a press that began anywhere on the open surface.
 public enum RailSteer: Equatable, Sendable {
-    case slide
-    case flickBack
-    case flickForward
+    case slide   // vertical: speed
+    case scrub   // horizontal: reading position
 }
 
 /// The action a resolved gesture asks the view model to take. Each maps to one
@@ -51,8 +50,7 @@ public enum ReaderIntent: Equatable, Sendable {
     case pauseCruise         // ReaderViewModel.pauseCruise()
     case beginPrecisionRead  // ReaderViewModel.startHolding()
     case changeSpeed         // ReaderViewModel.setBandIndex(_:)
-    case replaySentence      // ReaderViewModel.replaySentence()
-    case skipSentence        // ReaderViewModel.skipSentence()
+    case scrubPosition       // ReaderViewModel.beginScrub() / scrub(toProgress:)
 }
 
 public enum ReaderGestures {
@@ -92,10 +90,12 @@ public enum ReaderGestures {
         }
     }
 
-    /// What a surface tap means in the current state. A double tap hands off to /
-    /// back from cruise; a single tap is the brake and *only* does something while
-    /// cruising (so an accidental brush at rest never starts or stops anything).
-    /// Global — identical from any patch of the open surface, either hand.
+    /// What a surface tap means in the current state. Single and double taps both
+    /// toggle Cruise: at rest (ready/paused) a tap starts hands-free reading, while
+    /// cruising it brakes. Mid-hold, idle, and review surfaces ignore taps. The
+    /// view guarantees a press that became a hold or steer never resolves here as
+    /// a single tap, so releasing a hold can't start Cruise. Global — identical
+    /// from any patch of the open surface, either hand.
     public static func tapIntent(_ tap: SurfaceTap, state: ReaderState) -> ReaderIntent {
         switch tap {
         case .double:
@@ -104,14 +104,18 @@ public enum ReaderGestures {
             case .idle, .precisionHeld, .completed: return .none
             }
         case .single:
-            return state == .cruisePlaying ? .pauseCruise : .none
+            switch state {
+            case .ready, .paused: return .toggleCruise
+            case .cruisePlaying: return .pauseCruise
+            case .idle, .precisionHeld, .completed: return .none
+            }
         }
     }
 
     /// What a steer means. Global, like hold and tap: it fires for a gesture that
-    /// began *anywhere* on the open surface, in any live session — a slide changes
-    /// speed, a back flick replays the current sentence, a forward flick skips to
-    /// the next sentence. Only the idle/completed surfaces are inert. (The view's
+    /// began *anywhere* on the open surface, in any live session — a vertical
+    /// slide changes speed, a horizontal slide scrubs the reading position. Only
+    /// the idle/completed surfaces are inert. (The view's
     /// deadzone and axis-dominance rules are what keep a resting hold from
     /// drifting the speed; the paused Threadline band still owns its own touches.)
     public static func steerIntent(_ steer: RailSteer,
@@ -120,9 +124,8 @@ public enum ReaderGestures {
             return .none
         }
         switch steer {
-        case .slide:         return .changeSpeed
-        case .flickBack:     return .replaySentence
-        case .flickForward:  return .skipSentence
+        case .slide: return .changeSpeed
+        case .scrub: return .scrubPosition
         }
     }
 }

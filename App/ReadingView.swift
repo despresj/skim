@@ -3,7 +3,7 @@ import UIKit
 
 /// The sacred reading surface. Almost nothing on screen: the current word riding
 /// high on its pivot, a tiny progress line, and a thumb rail you hold to read and
-/// steer like a joystick — slide up/down for speed, flick ←/→ to replay/skip.
+/// steer like a joystick — slide up/down for speed, ←/→ to scrub your place.
 struct ReadingView: View {
     let viewModel: ReaderViewModel
     let ideas: IdeasViewModel
@@ -61,20 +61,22 @@ struct ReadingView: View {
 
     /// Movement (points) from the gesture origin before any axis commits. Inside
     /// it the thumb is "neutral" — just holding/reading — which keeps a steady
-    /// press from drifting the speed or firing a flick.
+    /// press from drifting the speed or scrubbing.
     private let deadzone: CGFloat = 18
 
-    /// Horizontal travel (points) that turns a sideways move into a flick.
-    private let flickThreshold: CGFloat = 44
+    /// Horizontal travel (points) per word while a press scrubs the reading
+    /// position. Relative to where the scrub committed, so a sideways slide nudges
+    /// the place word by word (~50 words across a phone-width sweep). Tune on device.
+    private let scrubPointsPerWord: CGFloat = 6
 
     /// How long the thumb must rest on the surface before a precision read engages.
-    /// This is the whole "tap ≠ hold" boundary: a tap (or an accidental brush)
-    /// lifts before this elapses and is a true no-op, while a deliberate hold
+    /// This is the whole "tap ≠ hold" boundary: a tap lifts before this elapses
+    /// and resolves as a tap (Cruise on/off), while a deliberate hold
     /// crosses it and starts reading. Unhurried taps on glass routinely last
     /// 150–200 ms, so the boundary sits above that: at the old 0.12 s an ordinary
     /// tap started a read (haptic tick, state flip to paused) and could swallow
     /// the second tap of a double tap (`TapGestureUITests`). Tune on device; the
-    /// rail's *steering* (slide/flick) is not gated — only the read-start is.
+    /// rail's *steering* (slide/scrub) is not gated — only the read-start is.
     private let minHoldToRead: Double = ReaderGestures.holdToReadDelay
 
     /// The longest press that can still resolve as a tap when its hold timer has
@@ -92,7 +94,6 @@ struct ReadingView: View {
     @State private var gestureActive = false
     @State private var speedBaseline = 0
     @State private var axis: DragAxis?
-    @State private var flickArmed = true
     /// True only while the thumb is actively turning the dial (a committed vertical
     /// rail steer). Drives the dial's live readout/glow so a speed change shows its
     /// numbers as feedback even mid-cruise, then quiets again on release.
@@ -128,9 +129,9 @@ struct ReadingView: View {
 
     /// The pending "begin precision read" timer for the current rail press. Armed
     /// on touch-down (from a resting state) and fired only once the thumb has
-    /// rested past `minHoldToRead`; cancelled the instant the press becomes a
-    /// steer (slide/flick commits an axis) or lifts early — so a rail tap never
-    /// starts a read. `nil` when no read is pending.
+    /// rested past `minHoldToRead`; cancelled when a sideways scrub commits (the
+    /// scrub re-arms it while the finger rests) or the press lifts early — so a
+    /// tap never starts a read. `nil` when no read is pending.
     @State private var holdReadTask: Task<Void, Never>?
 
     /// Rolling tail of gesture-zone debug lines, shown in the corner overlay when
@@ -184,7 +185,7 @@ struct ReadingView: View {
     //      strip all behave the same.
     //   2. Gauge Control Zone — the reading-hand `gaugeZoneWidth` strip (drawn by
     //      `controlZone`, but non-interactive). It owns the gauge + halo as a
-    //      *display*; steering is global now — slide→speed and flick→sentence fire
+    //      *display*; steering is global now — slide→speed and sideways→scrub fire
     //      from a press anywhere on the surface, same as hold/tap. The text column
     //      still ends where this strip begins so prose never runs under the dial,
     //      and threadline scrolling still never starts here (the paused band owns
@@ -865,8 +866,12 @@ struct ReadingView: View {
     /// Is the paused context band currently interactive on screen? Visible when
     /// paused, and kept up through a band-initiated hold so its release can pause.
     private var showsPausedThreadline: Bool {
-        viewModel.shouldShowContext &&
-        (viewModel.state == .paused || holdStartedInThreadline)
+        // A hold that began in the band leaves `.paused` (so `shouldShowContext`
+        // goes false), but the band must stay mounted until that finger lifts:
+        // unmounting it mid-press dropped the long-press `.ended`, so release
+        // never paused and words streamed on with no finger down.
+        holdStartedInThreadline ? viewModel.hasText
+            : (viewModel.shouldShowContext && viewModel.state == .paused)
     }
 
     /// The paused Threadline as a front sibling that owns its touches (native
@@ -1057,15 +1062,23 @@ struct ReadingView: View {
         // SwiftUI delivers the drag's `onEnded` or this tap first: tap-first saw
         // `.precisionHeld`, mapped a double tap to `.none`, and Cruise never began.
         // Bounded to tap-length presses so "tap, then a real hold" stays a hold.
+        //
+        // A single tap now starts Cruise, so a press that became a hold or a steer
+        // must never also resolve as one: SwiftUI's single tap still fires when a
+        // long, still press lifts, and releasing a hold would start Cruise.
+        if tap == .single, viewModel.surfacePressBecameHold {
+            dbg("reading surface single tap ignored (press was a hold)")
+            return
+        }
         let pressDuration = viewModel.surfacePressBeganAt.map { Date().timeIntervalSince($0) } ?? .infinity
-        if viewModel.state == .precisionHeld, gestureStartState != .cruisePlaying,
+        if tap == .double, viewModel.state == .precisionHeld, gestureStartState != .cruisePlaying,
            pressDuration < Self.maxTapDuration {
             cancelHoldRead()
             viewModel.stopHolding()
         }
         let intent = ReaderGestures.tapIntent(tap, state: viewModel.state)
         dbg(tap == .double ? "reading surface double tap → cruise (\(intent))"
-                           : "reading surface single tap → brake (\(intent))")
+                           : "reading surface single tap → cruise (\(intent))")
         apply(intent)
     }
 
@@ -1079,9 +1092,8 @@ struct ReadingView: View {
         case .toggleCruise:       viewModel.toggleCruise()
         case .pauseCruise:        viewModel.pauseCruise()
         case .beginPrecisionRead: viewModel.startHolding()
-        case .replaySentence:     viewModel.replaySentence()
-        case .skipSentence:       viewModel.skipSentence()
         case .changeSpeed:        break
+        case .scrubPosition:      break
         }
     }
 
@@ -1169,19 +1181,19 @@ struct ReadingView: View {
         }
     }
 
-    /// The whole-surface press gesture. Press-and-hold *anywhere* reads; release
-    /// pauses. And *any* press steers like a joystick: up/down throttles speed, a
-    /// sideways flick replays (←) or skips (→) a sentence — the whole screen is the
-    /// instrument, no invisible rail to find.
+    /// The whole-surface press gesture. Press-and-hold *anywhere* reads only while
+    /// the finger is down; release pauses. And *any* press steers like a joystick:
+    /// up/down throttles speed while words keep streaming, sideways scrubs the
+    /// reading position word by word — the whole screen is the instrument.
     ///
     /// The read is *hold-gated*: a touch arms a timer (`minHoldToRead`) instead of
-    /// reading on contact, so a quick tap or an accidental brush lifts before it
-    /// fires and is a true no-op — no read blip, no haptic (the tap is then resolved
-    /// by `surfaceTapGesture`). A deliberate hold crosses the threshold and reads.
-    /// Steering (a slide/flick that commits an axis) cancels the pending read, so
-    /// leading with movement just sets speed or jumps without starting a read.
-    /// Mid-cruise a hold never grabs the wheel: words already stream, so it only
-    /// steers and otherwise does nothing — braking is a tap.
+    /// reading on contact, so a tap lifts before it fires and resolves through
+    /// `surfaceTapGesture` (a tap toggles Cruise). A deliberate hold crosses the
+    /// threshold and reads; a vertical slide keeps the timer armed, so press-and-
+    /// slide reads too. A sideways scrub pauses streaming while the finger moves
+    /// and reads again once it rests. A press that read or steered is marked so
+    /// it never also resolves as a tap. Mid-cruise a hold never grabs the wheel:
+    /// words already stream, so it only steers — braking is a tap.
     private func surfaceDragGesture(size: CGSize) -> some Gesture {
         let width = size.width
         return DragGesture(minimumDistance: 0)
@@ -1189,6 +1201,8 @@ struct ReadingView: View {
                 if !gestureActive {
                     gestureActive = true
                     viewModel.surfacePressBeganAt = Date()
+                    viewModel.surfacePressBecameHold = false
+                    viewModel.surfaceScrubAnchor = nil
                     gestureStartState = viewModel.state
                     gestureStartZone = ReaderGestures.zone(
                         touchX: Double(value.startLocation.x),
@@ -1197,13 +1211,16 @@ struct ReadingView: View {
                         leftHanded: leftHanded)
                     speedBaseline = viewModel.bandIndex
                     axis = nil
-                    flickArmed = true
                     adjustingSpeed = false
                     // A press that begins inside the paused Threadline band belongs
                     // to the band's own native scroll / hold / cruise recognizers —
                     // the surface gesture yields entirely so it never double-handles.
                     yieldToThreadline = gestureStartState == .paused
                         && threadlineHitRect(size).contains(value.startLocation)
+                    // The band resolves its own taps (UIKit). SwiftUI's surface tap
+                    // still fires when a band hold lifts, so a band press is never
+                    // a surface single tap — else releasing a band hold would cruise.
+                    if yieldToThreadline { viewModel.surfacePressBecameHold = true }
                     dbg("reading surface hold start (\(gestureStartZone), \(gestureStartState))")
                     // Arm the hold-to-read timer from a resting state; in cruise the
                     // thumb only steers, so no read is ever scheduled.
@@ -1225,10 +1242,10 @@ struct ReadingView: View {
                 let dy = value.translation.height
                 let magnitude = (dx * dx + dy * dy).squareRoot()
 
-                // Neutral zone: re-arm the next flick and re-baseline the throttle.
-                if magnitude < deadzone {
+                // Neutral zone: re-baseline the throttle. A scrub in flight keeps
+                // its axis — sliding back toward the origin is still scrubbing.
+                if magnitude < deadzone, axis != .horizontal {
                     axis = nil
-                    flickArmed = true
                     adjustingSpeed = false
                     speedBaseline = viewModel.bandIndex
                     return
@@ -1250,9 +1267,10 @@ struct ReadingView: View {
                     } else if abs(dy) > abs(dx) * 1.4 {
                         axis = .vertical
                     }
-                    // The press became a steer, not a still-hold: drop any pending
-                    // read so leading with movement never starts one.
-                    if axis != nil { cancelHoldRead() }
+                    // A committed steer makes this press a hold, never a tap. A
+                    // vertical slide keeps the pending read armed — hold-and-slide
+                    // reads while the speed changes. A scrub owns its own timer.
+                    if axis != nil { viewModel.surfacePressBecameHold = true }
                 }
 
                 switch axis {
@@ -1273,18 +1291,12 @@ struct ReadingView: View {
                         if viewModel.bandIndex != before { dbg("surface slide → \(viewModel.wpm) wpm") }
                     }
                 case .horizontal:
-                    // Left = replay the current sentence, right = skip to the
-                    // next — semantic recovery, identical for either hand and in
-                    // any mode. One flick per out-and-back; re-arms on return
-                    // through the deadzone.
-                    if flickArmed, abs(dx) > flickThreshold {
-                        let steer: RailSteer = dx < 0 ? .flickBack : .flickForward
-                        let intent = ReaderGestures.steerIntent(steer,
-                                                                startState: gestureStartState)
-                        dbg("surface flick \(dx < 0 ? "←" : "→") → \(intent)")
-                        apply(intent)
-                        flickArmed = false
-                    }
+                    // Sideways = scrub the reading position word by word, relative
+                    // to where the scrub anchored. Streaming pauses while the
+                    // finger moves; resting still (while held) reads again.
+                    guard ReaderGestures.steerIntent(.scrub, startState: gestureStartState) == .scrubPosition
+                    else { break }
+                    surfaceScrub(dx: Double(dx))
                 case .none:
                     break
                 }
@@ -1297,15 +1309,20 @@ struct ReadingView: View {
                 // leaves autoplay running.
                 let wasReading = (viewModel.state == .precisionHeld)
                 cancelHoldRead()
-                if gestureStartState != .cruisePlaying {
+                if viewModel.isScrubbing {
+                    // Lifting ends the scrub. A press that began in Cruise hands
+                    // back to Cruise; any other lift pauses on the landed word.
+                    viewModel.endScrub(resume: gestureStartState == .cruisePlaying)
+                    dbg("surface scrub release → \(gestureStartState == .cruisePlaying ? "cruise" : "pause")")
+                } else if gestureStartState != .cruisePlaying {
                     // No-op unless a hold actually started a read (guarded in the VM).
                     viewModel.stopHolding()
                     if wasReading { dbg("reading surface release → pause") }
                 }
                 gestureActive = false
                 axis = nil
-                flickArmed = true
                 adjustingSpeed = false
+                viewModel.surfaceScrubAnchor = nil
                 yieldToThreadline = false
             }
     }
@@ -1319,8 +1336,38 @@ struct ReadingView: View {
             try? await Task.sleep(for: .seconds(minHoldToRead))
             guard !Task.isCancelled else { return }
             let intent = ReaderGestures.holdIntent(startState: gestureStartState)
+            viewModel.surfacePressBecameHold = true
             dbg("reading surface hold → read (\(intent))")
             apply(intent)
+        }
+    }
+
+    /// One frame of a horizontal surface scrub. The first frame (or the first
+    /// after a resting read resumed) pauses streaming and anchors at the current
+    /// word; later frames move `dx` / `scrubPointsPerWord` words from that anchor.
+    /// While the press is a hold (it began at rest), resting still for the hold
+    /// gate reads again from the landed word — the finger down means "on".
+    private func surfaceScrub(dx: Double) {
+        if !viewModel.isScrubbing {
+            cancelHoldRead()
+            viewModel.beginScrub()
+            guard viewModel.isScrubbing else { return }   // e.g. Read Aloud playing
+            viewModel.surfaceScrubAnchor = (viewModel.currentIndex, dx)
+            dbg("surface scrub begin @\(viewModel.currentIndex)")
+        }
+        guard let anchor = viewModel.surfaceScrubAnchor else { return }
+        let words = Int(((dx - anchor.dx) / Double(scrubPointsPerWord)).rounded())
+        viewModel.scrub(toIndex: anchor.index + words)
+
+        guard gestureStartState != .cruisePlaying else { return }
+        holdReadTask?.cancel()
+        holdReadTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(minHoldToRead))
+            guard !Task.isCancelled, gestureActive, viewModel.isScrubbing else { return }
+            viewModel.endScrub(resume: false)
+            viewModel.surfaceScrubAnchor = nil
+            dbg("surface scrub rest → read")
+            viewModel.startHolding()
         }
     }
 
@@ -1355,7 +1402,7 @@ struct ReadingView: View {
                     .overlay(Rectangle().strokeBorder(
                         Color.cyan, style: StrokeStyle(lineWidth: 1.5, dash: [4])))
                     .overlay(alignment: .center) {
-                        Text("READING SURFACE\nhold→read · release→pause · slide→speed\nflick→sentence · tap=brake (cruising) · 2-tap=cruise")
+                        Text("READING SURFACE\nhold→read · release→pause · slide ↕ speed · ↔ scrub\ntap / 2-tap = cruise on/off")
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.cyan)
                             .multilineTextAlignment(.center)
@@ -1414,10 +1461,10 @@ private struct GestureHintsOverlay: View {
 
     private let hints: [(icon: String, text: String)] = [
         ("hand.point.up.left.fill", "Hold anywhere to read"),
-        ("infinity",                "Double-tap for Cruise"),
-        ("pause.fill",              "Tap to pause Cruise"),
-        ("arrow.up.arrow.down",     "Slide up or down for speed"),
-        ("arrow.left.and.right",    "Flick sideways to jump"),
+        ("infinity",                "Tap for Cruise"),
+        ("pause.fill",              "Tap again to pause"),
+        ("arrow.up.arrow.down",     "Hold and slide up or down for speed"),
+        ("arrow.left.and.right",    "Hold and slide sideways to move your place"),
     ]
 
     var body: some View {

@@ -4,9 +4,9 @@ Skim is a clipboard-first reading instrument for iPhone, iPad, and Mac. It deliv
 text at a controlled cadence so the reader can focus on comprehension instead
 of scrolling and self-pacing.
 
-Copy or import text, then hold anywhere to read or double-tap for hands-free
-Cruise. Slide vertically to change speed, flick horizontally to replay or skip a
-sentence, and release or tap to return to the surrounding prose.
+Copy or import text, then hold anywhere to read, or tap for hands-free Cruise
+(tap again to pause). While holding, slide vertically to change speed or
+sideways to move your place; release to return to the surrounding prose.
 
 ## Current capabilities
 
