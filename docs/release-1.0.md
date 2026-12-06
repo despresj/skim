@@ -102,6 +102,17 @@ Safari extraction, accounts, sync, streaks, or speed gamification.
 | B7 | One duplicate `read_items.section_id` row crashes every launch (`Dictionary(uniqueKeysWithValues:)`). | CoreChecks trapped: `Fatal error: Duplicate values for key: 'dup-section'`. | **Fixed** — newest read wins at all three call sites; CoreChecks guard. |
 | B8 | Document audio: lock-screen controls shared with Read Aloud, no interruption handling, remove/generate race (review #8–#10). | Code review. | **Not reachable in Release** (D1); fix before enabling. |
 
+### Test-suite maintenance in this pass
+
+- `ReadAloudUITests.testReadAloudIsKeyGatedAndTracksTimedAudio` raced XCUI's
+  ~1 s polling against a 2 s fixture word; fixture words now last 3 s.
+- `ReadAloudUITests.testThreadlineViewportFollowsNarratedCursor` failed on iPad
+  before this pass too (the 160-word sample fits the iPad viewport, so nothing
+  scrolls); it now runs on iPhone only. Follow-up: idiom-sized iPad sample.
+- Adding any `@State` to `ReadingView` measurably kept the app from idling
+  during narration (bisected); gesture bookkeeping lives on the view model as
+  `@ObservationIgnored` instead.
+
 ### Decisions
 
 - **D1 — Document audio in Release.** `offline-document-audio.md` requires a
@@ -109,6 +120,18 @@ Safari extraction, accounts, sync, streaks, or speed gamification.
   hide "Generate Audio" unless `SKIM_SPEECH_PROXY_URL` is configured; Debug keeps
   the BYOK path. To ship it later, either make Release BYOK like Read Aloud
   (recommended; consistent with the product fence) or deploy the proxy.
+
+## Verification (2026-12-05, `release/1.0`)
+
+| Check | Result |
+| --- | --- |
+| `swift build` + `swift run CoreChecks` | all checks passed |
+| `xcodebuild -scheme SkimMac build` | succeeded |
+| iOS Release build (`generic/platform=iOS`, unsigned) | succeeded |
+| iPhone 17 Pro simulator, iOS 26.1 — unit | 88 run, 6 skipped (local-only corpus), 0 failed |
+| iPhone 17 Pro simulator — UI | 24 run, 8 skipped (iPad-only / device-only), 0 failed |
+| iPad Air 13" simulator — UI | 24 run, 3 skipped, 0 failed |
+| Physical iPhone / iPad | **not yet** — required before submission |
 
 ## Release checklist
 
